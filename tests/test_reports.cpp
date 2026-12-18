@@ -15,7 +15,7 @@
 #include <boost/beast/ssl.hpp>
 #include <nlohmann/json.hpp>
 
-#include "linko/sha256.hpp"
+#include "herald/sha256.hpp"
 #include "server/cli.hpp"
 #include "server/http.hpp"
 #include "server/store.hpp"
@@ -45,7 +45,7 @@ constexpr const char *kFullReport =
 // break the connection).
 auto freshDbPath(const std::string &name) -> std::string {
     const auto dbPath =
-        std::string(::testing::TempDir()) + "linko-report-" + name + ".db";
+        std::string(::testing::TempDir()) + "herald-report-" + name + ".db";
     for (const auto *const suffix : {"", "-wal", "-shm"}) {
         std::error_code ignored;
         std::filesystem::remove(dbPath + suffix, ignored);
@@ -93,7 +93,7 @@ class ReportsFixture {
     // A device token for `user`, via the store.
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     void seedUser(const std::string &user, const std::string &token) {
-        const auto tokenHash = linko::sha256Hex(
+        const auto tokenHash = herald::sha256Hex(
             std::vector<std::uint8_t>(token.begin(), token.end()));
         static_cast<void>(store_->registerDevice(user, tokenHash, kBaseMs));
     }
@@ -142,7 +142,7 @@ auto writeTempConfig(
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): (name, dataDir)
     const std::string &name, const std::string &dataDir) -> std::string {
     const auto path = std::filesystem::path(::testing::TempDir()) /
-                      ("linko-reports-" + name + ".json");
+                      ("herald-reports-" + name + ".json");
     std::ofstream output(path);
     // nlohmann serializes the path with proper JSON escaping - a raw
     // interpolation breaks on Windows, where the temp path contains
@@ -160,18 +160,18 @@ struct CliFixture {
     std::string configPath;
 
     explicit CliFixture(const std::string &name)
-        : dataDir(std::string(::testing::TempDir()) + "linko-reports-cli-" +
+        : dataDir(std::string(::testing::TempDir()) + "herald-reports-cli-" +
                   name),
           configPath(writeTempConfig(name, dataDir)) {
         std::filesystem::create_directories(dataDir);
         for (const auto *const suffix : {"", "-wal", "-shm"}) {
             std::error_code ignored;
-            std::filesystem::remove(dataDir + "/linko.db" + suffix, ignored);
+            std::filesystem::remove(dataDir + "/herald.db" + suffix, ignored);
         }
     }
 
     [[nodiscard]] auto dbPath() const -> std::string {
-        return dataDir + "/linko.db";
+        return dataDir + "/herald.db";
     }
 };
 
@@ -179,7 +179,7 @@ struct CliFixture {
 // (executable, arguments...).
 auto runCli(const std::vector<std::string> &arguments) -> int {
     std::vector<char *> argv;
-    argv.push_back(const_cast<char *>("linko-server"));
+    argv.push_back(const_cast<char *>("herald-server"));
     for (const auto &argument : arguments) {
         argv.push_back(const_cast<char *>(argument.c_str()));
     }

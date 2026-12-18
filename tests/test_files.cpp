@@ -27,10 +27,10 @@
 #include <boost/beast/websocket/ssl.hpp>
 #include <nlohmann/json.hpp>
 
-#include "linko/envelope.hpp"
-#include "linko/file_transfer.hpp"
-#include "linko/messages.hpp"
-#include "linko/sha256.hpp"
+#include "herald/envelope.hpp"
+#include "herald/file_transfer.hpp"
+#include "herald/messages.hpp"
+#include "herald/sha256.hpp"
 #include "server/call_registry.hpp"
 #include "server/file_store.hpp"
 #include "server/http.hpp"
@@ -92,7 +92,7 @@ auto setSocketTimeouts(tcp::socket &socket, int timeoutMs) -> void {
 // break the connection).
 auto freshDbPath(const std::string &name) -> std::string {
     const auto dbPath =
-        std::string(::testing::TempDir()) + "linko-files-" + name + ".db";
+        std::string(::testing::TempDir()) + "herald-files-" + name + ".db";
     for (const auto *const suffix : {"", "-wal", "-shm"}) {
         std::error_code ignored;
         std::filesystem::remove(dbPath + suffix, ignored);
@@ -104,7 +104,7 @@ auto freshDbPath(const std::string &name) -> std::string {
 // a previous run's files must go.
 auto freshDataDir(const std::string &name) -> std::string {
     const auto dataDir =
-        std::string(::testing::TempDir()) + "linko-files-dir-" + name;
+        std::string(::testing::TempDir()) + "herald-files-dir-" + name;
     std::error_code ignored;
     std::filesystem::remove_all(dataDir, ignored);
     return dataDir;
@@ -125,15 +125,15 @@ class FakeClock {
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 auto registerToken(server::Store &store, const std::string &user,
                    const std::string &token) -> void {
-    const auto tokenHash =
-        linko::sha256Hex(std::vector<std::uint8_t>(token.begin(), token.end()));
+    const auto tokenHash = herald::sha256Hex(
+        std::vector<std::uint8_t>(token.begin(), token.end()));
     static_cast<void>(store.registerDevice(user, tokenHash, kBaseMs));
 }
 
 struct HttpReply {
     int status = 0;
     std::string body;
-    std::string linkoSha256; // X-Linko-Sha256 response header, if present
+    std::string heraldSha256; // X-Herald-Sha256 response header, if present
 };
 
 // One HTTPS request-response exchange against 127.0.0.1:port. Certificate
@@ -192,9 +192,9 @@ auto httpsRequest(
     HttpReply reply;
     reply.status = static_cast<int>(response.result_int());
     reply.body = response.body();
-    const auto sha = response.find("X-Linko-Sha256");
+    const auto sha = response.find("X-Herald-Sha256");
     if (sha != response.end()) {
-        reply.linkoSha256 = std::string(sha->value());
+        reply.heraldSha256 = std::string(sha->value());
     }
     return reply;
 }
@@ -408,10 +408,10 @@ class RegistryFixture {
 // Builds an envelope with a fresh id; only the test thread sends, so a
 // counter is enough and the registry never sees a duplicated id.
 auto wireEnvelope(std::string_view type, nlohmann::json body)
-    -> linko::Envelope {
+    -> herald::Envelope {
     static int nextId = 0;
     return {
-        linko::kCurrentVersion,
+        herald::kCurrentVersion,
         std::string(type),
         "w" + std::to_string(++nextId),
         kBaseMs,
@@ -474,7 +474,7 @@ TEST(Files, UploadDownloadRoundtrip) {
     registerToken(fixture.store(), "anna", "token-anna");
 
     const auto payload = patternedPayload(kRoundtripBytes);
-    const auto expectedSha = linko::sha256Hex(
+    const auto expectedSha = herald::sha256Hex(
         std::vector<std::uint8_t>(payload.begin(), payload.end()));
 
     const auto uploaded =
@@ -495,7 +495,7 @@ TEST(Files, UploadDownloadRoundtrip) {
                      "/api/v1/files/" + fileId, {}, "Bearer token-anna");
     ASSERT_EQ(downloaded.status, 200) << downloaded.body;
     EXPECT_EQ(downloaded.body, payload);
-    EXPECT_EQ(downloaded.linkoSha256, expectedSha);
+    EXPECT_EQ(downloaded.heraldSha256, expectedSha);
 }
 
 TEST(Files, UploadReturnsSha256AndSize) {
@@ -503,7 +503,7 @@ TEST(Files, UploadReturnsSha256AndSize) {
     registerToken(fixture.store(), "anna", "token-anna");
 
     const std::string payload(70000, 'x');
-    const auto expectedSha = linko::sha256Hex(
+    const auto expectedSha = herald::sha256Hex(
         std::vector<std::uint8_t>(payload.begin(), payload.end()));
     const auto uploaded =
         httpsRequest("127.0.0.1", fixture.port(), "PUT", "/api/v1/files",
@@ -666,9 +666,9 @@ TEST(FilesRegistry, FileOfferOverCapRejected) {
     WsClient bob("token-bob", fixture.port());
     ASSERT_FALSE(waitFor(alice, PresenceOf{"bob", true}).empty());
 
-    alice.sendText(linko::serialize(
-        wireEnvelope(linko::kTypeCallInvite,
-                     linko::CallInvite{"call-1", "bob", "audio"}.toBody())));
+    alice.sendText(herald::serialize(
+        wireEnvelope(herald::kTypeCallInvite,
+                     herald::CallInvite{"call-1", "bob", "audio"}.toBody())));
     ASSERT_FALSE(waitFor(bob, [](const nlohmann::json &frame) -> bool {
                      return frame.value("type", "") == "call.invite" &&
                             frame.contains("body") &&
@@ -676,10 +676,10 @@ TEST(FilesRegistry, FileOfferOverCapRejected) {
                  }).empty());
 
     const auto manifest =
-        linko::makeManifest("big.bin", 2048, std::string(64, '0'));
-    alice.sendText(linko::serialize(
-        wireEnvelope(linko::kTypeFileOffer,
-                     linko::FileOffer{"call-1", "file-1", manifest}.toBody())));
+        herald::makeManifest("big.bin", 2048, std::string(64, '0'));
+    alice.sendText(herald::serialize(wireEnvelope(
+        herald::kTypeFileOffer,
+        herald::FileOffer{"call-1", "file-1", manifest}.toBody())));
 
     // The sender gets the rejection; the callee never sees the offer.
     const auto errorWire =
@@ -695,7 +695,7 @@ TEST(FilesRegistry, FileOfferOverCapRejected) {
 // --- wire contract pin: the cap closes the Plan-2 chunk-count wrap note ---
 
 TEST(Files, ChunkCountAtCapFitsUint32) {
-    const auto manifest = linko::makeManifest(
+    const auto manifest = herald::makeManifest(
         "max.bin", static_cast<std::uint64_t>(server::kDefaultMaxFileBytes),
         std::string(64, '0'));
     // 100 MiB in 16 KiB chunks = 6400, far below the uint32 chunk counter.

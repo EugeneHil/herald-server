@@ -63,10 +63,10 @@ constexpr const char *kBlockLower = "\xE2\x96\x84";
 constexpr const char *kBlockFull = "\xE2\x96\x88";
 
 auto usage() -> int {
-    std::fputs("usage: linko-server [--config <path>] <command> [...]\n"
+    std::fputs("usage: herald-server [--config <path>] <command> [...]\n"
                "\n"
                "config: configuration file, default \"config.json\"; the\n"
-               "        database lives in its dataDir as linko.db\n"
+               "        database lives in its dataDir as herald.db\n"
                "\n"
                "commands:\n"
                "  invite create [--user <name>] [--ttl-hours N=24]\n"
@@ -81,7 +81,7 @@ auto usage() -> int {
                "                Print the stored reports of one call.\n"
                "  cert generate [--out <dir>]\n"
                "                Create a self-signed ECDSA P-256 certificate\n"
-               "                (CN=linko, valid 3650 days) and key; print\n"
+               "                (CN=herald, valid 3650 days) and key; print\n"
                "                the SPKI pin.\n",
                stderr);
     return kExitUsage;
@@ -89,7 +89,7 @@ auto usage() -> int {
 
 auto openStore(const Config &config) -> std::unique_ptr<Store> {
     auto store = std::make_unique<Store>(
-        config.dataDir + "/linko.db",
+        config.dataDir + "/herald.db",
         []() -> std::string { return randomHex(kInviteCodeBytes); });
     store->migrate();
     return store;
@@ -304,7 +304,7 @@ auto handleInviteCreate(const std::vector<std::string> &arguments,
         user, static_cast<std::int64_t>(ttlHours) * kSecondsPerHour);
 
     std::string link =
-        "linko://join?host=" + host + "&port=" + std::to_string(port);
+        "herald://join?host=" + host + "&port=" + std::to_string(port);
     if (!certFile.empty()) {
         link += "&pin=" + spkiPinOfCertFile(certFile);
     }

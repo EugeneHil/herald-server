@@ -28,7 +28,7 @@
 namespace server {
 namespace {
 
-constexpr const char *kCertCommonName = "linko";
+constexpr const char *kCertCommonName = "herald";
 constexpr const char *kCertFileName = "server.crt";
 constexpr const char *kKeyFileName = "server.key";
 constexpr long kCertValidityDays = 3650;

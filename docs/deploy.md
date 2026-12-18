@@ -1,11 +1,11 @@
-# Deploying linko-server to the VPS
+# Deploying herald-server to the VPS
 
 Manual deploy (design spec 8, applied cut #1: tag-triggered CI deploy stays
-roadmap). The VPS is a Windows Server machine that runs the **LinkoServer**
+roadmap). The VPS is a Windows Server machine that runs the **HeraldServer**
 signaling Windows service (this repo) plus **coturn** (TURN relay). In v0.1
 coturn is started by hand from an open RDP/SSH session per the TURN runbook
-([docs/turn-setup.md](https://github.com/EugeneHil/linko-apple/blob/develop/docs/turn-setup.md)
-in the linko-apple repo); it is not registered as a Windows service yet, so
+([docs/turn-setup.md](https://github.com/EugeneHil/herald-apple/blob/develop/docs/turn-setup.md)
+in the herald-apple repo); it is not registered as a Windows service yet, so
 it dies with that session - keeping the session open is part of running the
 scenario. Registering coturn as a proper service (spec 8's "server and TURN
 registered as Windows services") stays roadmap. Nothing in this runbook
@@ -31,15 +31,15 @@ auto-touches the VPS - the steps are executed together with the owner.
 ## 2. Get the code
 
 ```powershell
-git clone https://github.com/EugeneHil/linko-server C:\linko-server
-cd C:\linko-server
+git clone https://github.com/EugeneHil/herald-server C:\herald-server
+cd C:\herald-server
 git submodule update --init --recursive
 ```
 
 ## 3. Configuration
 
 Create the server config **outside the repo tree**, e.g.
-`C:\linko\config.json`: it carries the TURN shared secret, and secrets do
+`C:\herald\config.json`: it carries the TURN shared secret, and secrets do
 not belong inside a git working tree even though `.gitignore` also lists
 `config.json`, `server.crt` and `certs/` as a safety net. `deploy.ps1 -ConfigPath`
 (step 5) accepts any path. Copy `config.example.json` as the starting point
@@ -54,9 +54,9 @@ spec 3 assumes no DNS domain in v0.1, so `publicHost` is the raw VPS IP
 ```json
 {
   "port": 443,
-  "dataDir": "C:/linko/data",
-  "certFile": "C:/linko/certs/server.crt",
-  "keyFile": "C:/linko/certs/server.key",
+  "dataDir": "C:/herald/data",
+  "certFile": "C:/herald/certs/server.crt",
+  "keyFile": "C:/herald/certs/server.key",
   "turnSecret": "<coturn's static-auth-secret, see below>",
   "publicHost": "<vps-public-ip>",
   "turnUris": ["turn:<vps-public-ip>:3478?transport=udp",
@@ -78,7 +78,7 @@ stay byte-identical.
 The TLS key is generated **on the VPS and never leaves it** (design spec 6):
 
 ```powershell
-.\build\windows\Release\linko-server.exe cert generate --out C:\linko\certs
+.\build\windows\Release\herald-server.exe cert generate --out C:\herald\certs
 ```
 
 (available after the first build in step 5). This writes a self-signed
@@ -86,18 +86,18 @@ ECDSA P-256 pair - `server.crt` (world-readable) and `server.key`
 (owner-only) - and prints the SPKI pin, a public fingerprint that goes into
 every join link. Regenerating replaces the pair and invalidates old pins.
 Keep the cert pair next to the config, outside the repo tree
-(`C:\linko\certs` above).
+(`C:\herald\certs` above).
 
 ## 5. Build, install, start
 
 ```powershell
-cd C:\linko-server
-.\scripts\deploy.ps1 -ConfigPath C:\linko\config.json
+cd C:\herald-server
+.\scripts\deploy.ps1 -ConfigPath C:\herald\config.json
 ```
 
 The script configures and builds the Release binary, re-registers the
-`LinkoServer` service via `sc.exe` (command line
-`linko-server.exe --config C:\linko\config.json run`) with a
+`HeraldServer` service via `sc.exe` (command line
+`herald-server.exe --config C:\herald\config.json run`) with a
 restart-on-crash policy (5 s / 30 s / 60 s, counter reset daily) and starts
 it. Re-run it after every `git pull` + `git submodule update` to update.
 
@@ -106,10 +106,10 @@ it. Re-run it after every `git pull` + `git submodule update` to update.
 The VPS keeps ports open for signaling and the TURN fallback (ADR-0001):
 
 ```powershell
-New-NetFirewallRule -DisplayName "Linko signaling" -Direction Inbound -Protocol TCP -LocalPort 443 -Action Allow
-New-NetFirewallRule -DisplayName "Linko TURN"       -Direction Inbound -Protocol UDP -LocalPort 3478 -Action Allow
-New-NetFirewallRule -DisplayName "Linko TURN TCP"   -Direction Inbound -Protocol TCP -LocalPort 3478 -Action Allow
-New-NetFirewallRule -DisplayName "Linko TURN relay" -Direction Inbound -Protocol UDP -LocalPort 49160-49200 -Action Allow
+New-NetFirewallRule -DisplayName "Herald signaling" -Direction Inbound -Protocol TCP -LocalPort 443 -Action Allow
+New-NetFirewallRule -DisplayName "Herald TURN"       -Direction Inbound -Protocol UDP -LocalPort 3478 -Action Allow
+New-NetFirewallRule -DisplayName "Herald TURN TCP"   -Direction Inbound -Protocol TCP -LocalPort 3478 -Action Allow
+New-NetFirewallRule -DisplayName "Herald TURN relay" -Direction Inbound -Protocol UDP -LocalPort 49160-49200 -Action Allow
 ```
 
 coturn's own port configuration must stay inside 49160-49200.
@@ -117,11 +117,11 @@ coturn's own port configuration must stay inside 49160-49200.
 ## 7. First invites
 
 ```powershell
-.\build\windows\Release\linko-server.exe --config C:\linko\config.json invite create --user eugene
-.\build\windows\Release\linko-server.exe --config C:\linko\config.json invite create --user tatsiana
+.\build\windows\Release\herald-server.exe --config C:\herald\config.json invite create --user eugene
+.\build\windows\Release\herald-server.exe --config C:\herald\config.json invite create --user tatsiana
 ```
 
-The command prints the `linko://join?...` link with the certificate pin
+The command prints the `herald://join?...` link with the certificate pin
 (plus a terminal QR that v0.1 apps cannot scan - onboarding is paste-only,
 plan cut #4). Copy the link **text** and paste it into the device's
 onboarding field; each invite code is single-use and expires in 24 h. v0.1
@@ -144,10 +144,10 @@ neither for diagnostics nor for the request-line evidence the e2e checklist
 service and run the same command line in a console:
 
 ```powershell
-sc.exe stop LinkoServer
-.\build\windows\Release\linko-server.exe --config C:\linko\config.json run
+sc.exe stop HeraldServer
+.\build\windows\Release\herald-server.exe --config C:\herald\config.json run
 ```
 
 (Capture the checklist log lines from this console while the scenario runs;
-`sc.exe start LinkoServer` afterwards.) Durable file logging stays roadmap
+`sc.exe start HeraldServer` afterwards.) Durable file logging stays roadmap
 (spec 8 cut #1).

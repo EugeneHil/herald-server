@@ -8,7 +8,7 @@
   "configurePresets": [
     {
       "name": "macos",
-      "displayName": "linko-server macOS (Ninja, Homebrew deps)",
+      "displayName": "herald-server macOS (Ninja, Homebrew deps)",
       "description": "Development preset on macOS; Homebrew keg-only prefixes (openssl@3, sqlite) are hinted explicitly.",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/macos",
@@ -22,8 +22,8 @@
     },
     {
       "name": "windows",
-      "displayName": "linko-server Windows (vcpkg manifest, auto-detected Visual Studio)",
-      "description": "Product preset for the Windows VPS and CI. The vcpkg toolchain resolves boost-beast, openssl and sqlite3 from the pinned manifest (vcpkg.json). No generator is pinned: CMake uses the most recent Visual Studio installed on the host (VS 2026 on current GitHub runners) - the same auto-detect lesson linko-core learned in Plan 2.",
+      "displayName": "herald-server Windows (vcpkg manifest, auto-detected Visual Studio)",
+      "description": "Product preset for the Windows VPS and CI. The vcpkg toolchain resolves boost-beast, openssl and sqlite3 from the pinned manifest (vcpkg.json). No generator is pinned: CMake uses the most recent Visual Studio installed on the host (VS 2026 on current GitHub runners) - the same auto-detect lesson herald-core learned in Plan 2.",
       "architecture": {
         "value": "x64",
         "strategy": "set"
@@ -36,7 +36,7 @@
     },
     {
       "name": "linux",
-      "displayName": "linko-server Linux (Ninja, dev only)",
+      "displayName": "herald-server Linux (Ninja, dev only)",
       "description": "Development-only preset for Linux hosts (unofficial, spec 3).",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/linux",
@@ -47,8 +47,8 @@
     },
     {
       "name": "coverage",
-      "displayName": "linko-server coverage (macOS, llvm-cov)",
-      "description": "macOS coverage build with Clang profiling instrumentation, same scheme as linko-core's.",
+      "displayName": "herald-server coverage (macOS, llvm-cov)",
+      "description": "macOS coverage build with Clang profiling instrumentation, same scheme as herald-core's.",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/coverage",
       "cacheVariables": {

@@ -1,4 +1,4 @@
-# --- linko shared ignores (managed by linko-core/tooling/sync-shared.sh) ---
+# --- herald shared ignores (managed by herald-core/tooling/sync-shared.sh) ---
 # macOS
 .DS_Store
 # Xcode / Tuist
@@ -38,12 +38,12 @@ data/
 # Coverage
 *.profraw
 coverage/
-# --- end linko shared ignores ---
+# --- end herald shared ignores ---
 
-# linko-server runtime config and TLS material (docs/deploy.md section 3):
+# herald-server runtime config and TLS material (docs/deploy.md section 3):
 # they carry the TURN shared secret and the TLS key material, so keep them
 # out of git even if someone drops them inside the working tree. The deploy
-# runbook places them outside the repo tree (C:\linko\) - this is a net.
+# runbook places them outside the repo tree (C:\herald\) - this is a net.
 config.json
 server.crt
 certs/

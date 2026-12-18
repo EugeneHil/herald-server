@@ -8,8 +8,8 @@ every release.
 Log evidence (items 1, 7, 9): the Windows service manager discards a
 service's stderr, so a service-mode run produces no readable request lines
 (docs/deploy.md section 8). Capture the request-line evidence from a
-console-mode run: `sc.exe stop LinkoServer`, then run the same command line
-(`linko-server.exe --config <path> run`) in a terminal while the scenario
+console-mode run: `sc.exe stop HeraldServer`, then run the same command line
+(`herald-server.exe --config <path> run`) in a terminal while the scenario
 runs.
 
 ## Item 1 - Setup
@@ -21,7 +21,7 @@ runs.
 - [ ] Both registrations show up in the server log as
       `POST /api/v1/register 201` request lines (the handler answers
       201 Created).
-- [ ] `linko-server user list` prints both usernames (`eugene`, `tatsiana`).
+- [ ] `herald-server user list` prints both usernames (`eugene`, `tatsiana`).
 - [ ] Each device finds the other through user search
       (`GET /api/v1/users?prefix=... 200` request lines).
 
@@ -49,18 +49,18 @@ runs.
 
 ## Item 8 - Server failure mid-call
 
-- [ ] Stopping the service (`sc.exe stop LinkoServer`) during a call does
+- [ ] Stopping the service (`sc.exe stop HeraldServer`) during a call does
       not stop media: coturn runs as a separate process (started per the
       TURN runbook, see docs/deploy.md) and keeps relaying.
 - [ ] The hangup still completes via the peers' data channel while the
       signaling service is down.
-- [ ] After `sc.exe start LinkoServer` both apps reconnect on their backoff
+- [ ] After `sc.exe start HeraldServer` both apps reconnect on their backoff
       and pending messages flow without server-side duplication
       (message ids stay unique; re-sends replay as `msg.stored`).
 
 ## Item 9 - Analytics
 
-- [ ] Both calls of the session appear in `linko-server calls list` with
+- [ ] Both calls of the session appear in `herald-server calls list` with
       duration, setup time (`setupMs`), candidate type and end reason - the
       CLI prints only those fields; RTT and loss are read from the report
       JSON that `calls show <callId>` prints.

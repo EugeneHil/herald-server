@@ -16,7 +16,7 @@ calls OpenSSL functions taking a `FILE*` — `SSL_CTX_use_certificate_chain_file
 OPENSSL_Uplink(00007FFC3029F488,08): no OPENSSL_Applink
 ```
 
-MSVC test and `linko-server` executables compile this file into themselves
+MSVC test and `herald-server` executables compile this file into themselves
 (wired in the root and `tests/CMakeLists.txt` under `if(MSVC)`), which
 exports the table. The table bridges OpenSSL's uplink calls back into the
 executable's own C runtime, so `FILE*` handles stay inside the process.

@@ -42,7 +42,7 @@ struct HttpResponse {
 
     // File downloads (Plan 3 Task 8): when set, the listener streams this
     // file's bytes as the response body instead of `body`, carrying
-    // fileSha256 in the X-Linko-Sha256 header.
+    // fileSha256 in the X-Herald-Sha256 header.
     std::string fileForStreaming;
     std::string fileSha256;
 
@@ -116,7 +116,7 @@ class Router {
                                   const HttpRequest &request) -> HttpResponse;
 
 // GET /api/v1/files/{id} (Bearer): streams the stored file's bytes with the
-// digest in the X-Linko-Sha256 header; 404 for an unknown or malformed id.
+// digest in the X-Herald-Sha256 header; 404 for an unknown or malformed id.
 [[nodiscard]] auto handleFileDownload(Store &store, FileStore &files,
                                       const HttpRequest &request)
     -> HttpResponse;

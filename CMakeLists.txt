@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(linko-server
+project(herald-server
   VERSION 0.1.0
-  DESCRIPTION "Linko server: signaling and messaging for the Linko messenger"
+  DESCRIPTION "Herald server: signaling and messaging for the Herald messenger"
   LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -13,9 +13,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # means the warning flags below (set at this directory scope) do not reach
 # core's own targets - they carry their own warnings-as-errors settings.
 # The submodule also provides gtest/gtest_main (FetchContent, ADR-0002) and
-# nlohmann_json, which linko_core links PUBLIC, so the server reuses them
+# nlohmann_json, which herald_core links PUBLIC, so the server reuses them
 # without a second copy in vcpkg.json.
-add_subdirectory(external/linko-core)
+add_subdirectory(external/herald-core)
 
 # Vendored third-party sources (see vendor/qrcodegen/README.md): the
 # target is created before the warnings-as-errors block below takes
@@ -62,11 +62,11 @@ add_library(server_lib STATIC src/cert.cpp src/cli.cpp src/config.cpp
 target_include_directories(server_lib
   PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_link_libraries(server_lib
-  PUBLIC linko_core Boost::system OpenSSL::SSL OpenSSL::Crypto
+  PUBLIC herald_core Boost::system OpenSSL::SSL OpenSSL::Crypto
          SQLite::SQLite3 vendor_qrcodegen)
 
-add_executable(linko-server src/main.cpp)
-target_link_libraries(linko-server PRIVATE server_lib)
+add_executable(herald-server src/main.cpp)
+target_link_libraries(herald-server PRIVATE server_lib)
 
 # vcpkg's Windows OpenSSL is built with uplink support: a process calling
 # OpenSSL FILE* paths (SSL_CTX_use_certificate_chain_file, ...) must export
@@ -76,9 +76,9 @@ target_link_libraries(linko-server PRIVATE server_lib)
 # platforms nothing needs it. /W0: upstream code is not held to the lint
 # rules, same policy as vendor_qrcodegen above. See vendor/applink/README.md.
 if(MSVC)
-  set(LINKO_APPLINK_C ${CMAKE_CURRENT_SOURCE_DIR}/vendor/applink/applink.c)
-  target_sources(linko-server PRIVATE ${LINKO_APPLINK_C})
-  set_source_files_properties(${LINKO_APPLINK_C} PROPERTIES COMPILE_OPTIONS "/W0")
+  set(HERALD_APPLINK_C ${CMAKE_CURRENT_SOURCE_DIR}/vendor/applink/applink.c)
+  target_sources(herald-server PRIVATE ${HERALD_APPLINK_C})
+  set_source_files_properties(${HERALD_APPLINK_C} PROPERTIES COMPILE_OPTIONS "/W0")
 endif()
 
 enable_testing()

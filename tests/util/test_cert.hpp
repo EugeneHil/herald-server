@@ -35,7 +35,7 @@ inline auto makeEphemeralCert(const std::string &name)
     -> std::pair<std::string, std::string> {
     namespace fs = std::filesystem;
     const fs::path dir =
-        fs::path(::testing::TempDir()) / ("linko-cert-" + name);
+        fs::path(::testing::TempDir()) / ("herald-cert-" + name);
     std::error_code ignored;
     fs::create_directories(dir, ignored);
     const std::string certPath = (dir / "server.crt").string();
@@ -58,7 +58,7 @@ inline auto makeEphemeralCert(const std::string &name)
     X509_NAME *subject = X509_get_subject_name(certificate);
     static_cast<void>(X509_NAME_add_entry_by_txt(
         subject, "CN", MBSTRING_ASC,
-        reinterpret_cast<const unsigned char *>("linko-test"), -1, -1, 0));
+        reinterpret_cast<const unsigned char *>("herald-test"), -1, -1, 0));
     static_cast<void>(X509_sign(certificate, pkey, EVP_sha256()));
 
     if (FILE *certFile = openFile(certPath, "wb")) {

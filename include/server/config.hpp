@@ -46,9 +46,9 @@ struct Config {
     Limits limits;
 };
 
-// Loads the JSON config at `path` and applies the LINKO_* environment
-// variables on top (LINKO_BIND, LINKO_PORT, LINKO_DATA_DIR, LINKO_TLS_CERT,
-// LINKO_TLS_KEY, LINKO_TURN_SECRET, LINKO_PUBLIC_HOST). Unknown keys -
+// Loads the JSON config at `path` and applies the HERALD_* environment
+// variables on top (HERALD_BIND, HERALD_PORT, HERALD_DATA_DIR, HERALD_TLS_CERT,
+// HERALD_TLS_KEY, HERALD_TURN_SECRET, HERALD_PUBLIC_HOST). Unknown keys -
 // top level or inside "limits" - are rejected with an error naming the key.
 // When "turnUris" is absent, two URIs are derived from publicHost (UDP and
 // TCP on 3478). Throws std::runtime_error with a message naming the problem

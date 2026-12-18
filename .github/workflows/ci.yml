@@ -1,4 +1,4 @@
-# CI for linko-server (Plan 3 Task 11): builds and tests on the two product
+# CI for herald-server (Plan 3 Task 11): builds and tests on the two product
 # platforms (Windows via vcpkg manifest, macOS via Homebrew), gates llvm-cov
 # line coverage of the server sources at the spec 7 threshold of 80 %, and
 # runs the lint checks from ci-local.sh. The macOS runners deliberately use

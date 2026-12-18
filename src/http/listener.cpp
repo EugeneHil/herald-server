@@ -346,7 +346,7 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
 
     // A file download (Plan 3 Task 8): the response body is the stored
     // file's bytes, streamed from disk by Beast's file_body; the digest
-    // rides in X-Linko-Sha256.
+    // rides in X-Herald-Sha256.
     void respondFile(const HttpResponse &response, unsigned httpVersion) {
         auto self = shared_from_this();
         auto message = std::make_shared<http::response<http::file_body>>(
@@ -360,7 +360,7 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
         }
         message->set(http::field::content_type, "application/octet-stream");
         if (!response.fileSha256.empty()) {
-            message->set("X-Linko-Sha256", response.fileSha256);
+            message->set("X-Herald-Sha256", response.fileSha256);
         }
         message->keep_alive(false);
         message->prepare_payload();

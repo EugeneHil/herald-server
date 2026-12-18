@@ -3,7 +3,7 @@
 // this layer treats them as plain path components. The streaming upload
 // digest is backed by OpenSSL's EVP interface - already a dependency
 // (ADR-0003) - because the vendored core digest has no incremental form;
-// finishHex renders the same lowercase hex linko::sha256Hex would produce
+// finishHex renders the same lowercase hex herald::sha256Hex would produce
 // for the concatenation, so the digest stays wire-compatible.
 #include "server/file_store.hpp"
 
@@ -15,7 +15,7 @@
 
 #include <openssl/evp.h>
 
-#include "linko/sha256.hpp"
+#include "herald/sha256.hpp"
 
 namespace server {
 
@@ -43,13 +43,13 @@ class Sha256Stream {
     // The lowercase hex of everything fed so far; "" on a digest failure
     // (a real digest is never empty, so "" is unambiguous).
     [[nodiscard]] auto finishHex() -> std::string {
-        linko::Sha256Digest digest{};
+        herald::Sha256Digest digest{};
         unsigned int size = 0;
         if (EVP_DigestFinal_ex(ctx_.get(), digest.data(), &size) != 1 ||
-            size != linko::kSha256DigestBytes) {
+            size != herald::kSha256DigestBytes) {
             return "";
         }
-        return linko::toHex(digest);
+        return herald::toHex(digest);
     }
 
   private:

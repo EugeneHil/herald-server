@@ -283,7 +283,7 @@ def main() -> int:
     except Exception as exc:  # fail closed
         reason = f"guard error: {exc}"
     if reason:
-        print(f"Blocked by linko guard: {reason}", file=sys.stderr)
+        print(f"Blocked by herald guard: {reason}", file=sys.stderr)
         return 2
     return 0
 

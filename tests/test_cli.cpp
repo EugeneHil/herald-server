@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include "linko/sha256.hpp"
+#include "herald/sha256.hpp"
 #include "server/cli.hpp"
 #include "server/store.hpp"
 #include "util/captured_stdout.hpp"
@@ -36,7 +36,7 @@ auto writeTempConfig(
     // note cannot follow the NOLINTNEXTLINE line (it would eat its scope).
     const std::string &name, const std::string &dataDir) -> std::string {
     const auto path = std::filesystem::path(::testing::TempDir()) /
-                      ("linko-cli-" + name + ".json");
+                      ("herald-cli-" + name + ".json");
     std::ofstream output(path);
     // nlohmann serializes the path with proper JSON escaping - a raw
     // interpolation breaks on Windows, where the temp path contains
@@ -57,7 +57,7 @@ auto readFileBytes(const std::string &path) -> std::string {
 // (executable, arguments...).
 auto runCli(const std::vector<std::string> &arguments) -> int {
     std::vector<char *> argv;
-    argv.push_back(const_cast<char *>("linko-server"));
+    argv.push_back(const_cast<char *>("herald-server"));
     for (const auto &argument : arguments) {
         argv.push_back(const_cast<char *>(argument.c_str()));
     }
@@ -83,13 +83,13 @@ struct CliFixture {
     std::string keyPath;
 
     explicit CliFixture(const std::string &name)
-        : dataDir(std::string(::testing::TempDir()) + "linko-cli-" + name),
+        : dataDir(std::string(::testing::TempDir()) + "herald-cli-" + name),
           configPath(writeTempConfig(name, dataDir)) {
         std::filesystem::create_directories(dataDir);
         // Temp dirs survive across runs: drop any previous database first.
         for (const auto *const suffix : {"", "-wal", "-shm"}) {
             std::error_code ignored;
-            std::filesystem::remove(dataDir + "/linko.db" + suffix, ignored);
+            std::filesystem::remove(dataDir + "/herald.db" + suffix, ignored);
         }
         const auto paths = test_util::makeEphemeralCert(name);
         certPath = paths.first;
@@ -97,7 +97,7 @@ struct CliFixture {
     }
 
     [[nodiscard]] auto dbPath() const -> std::string {
-        return dataDir + "/linko.db";
+        return dataDir + "/herald.db";
     }
 };
 
@@ -164,7 +164,7 @@ TEST(Cli, InviteCreatePrintsLinkAndQr) {
         output = capture.content();
     }
     EXPECT_EQ(exitCode, 0);
-    EXPECT_NE(output.find("linko://join?host=qrtest.example&port=443&pin="),
+    EXPECT_NE(output.find("herald://join?host=qrtest.example&port=443&pin="),
               std::string::npos)
         << output;
     EXPECT_NE(output.find("&code="), std::string::npos) << output;
@@ -198,7 +198,7 @@ TEST(Cli, InviteCreateStoresHashOnly) {
     const auto raw = dbBytesIncludingWal(fixture.dbPath());
     EXPECT_EQ(raw.find(code), std::string::npos)
         << "the plaintext invite code must never reach the database";
-    EXPECT_NE(raw.find(linko::sha256Hex(
+    EXPECT_NE(raw.find(herald::sha256Hex(
                   std::vector<std::uint8_t>(code.begin(), code.end()))),
               std::string::npos)
         << "data dir: " << listFiles(fixture.dataDir)

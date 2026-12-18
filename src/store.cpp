@@ -12,7 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "linko/sha256.hpp"
+#include "herald/sha256.hpp"
 
 namespace server {
 namespace {
@@ -68,7 +68,7 @@ class Statement {
 constexpr std::int64_t kSecondMs = 1000;
 
 auto sha256HexOfString(const std::string &value) -> std::string {
-    return linko::sha256Hex(
+    return herald::sha256Hex(
         std::vector<std::uint8_t>(value.begin(), value.end()));
 }
 
@@ -461,8 +461,8 @@ constexpr int kBindTs = 8;
 // The receipts UPSERT's fifth parameter.
 constexpr int kBindReadUpto = 5;
 
-auto readMessageRow(const Statement &query) -> linko::MessageRecord {
-    linko::MessageRecord record;
+auto readMessageRow(const Statement &query) -> herald::MessageRecord {
+    herald::MessageRecord record;
     record.id = query.columnText(kColId);
     record.from = query.columnText(kColSender);
     record.to = query.columnText(kColRecipient);
@@ -471,8 +471,8 @@ auto readMessageRow(const Statement &query) -> linko::MessageRecord {
     if (!fileJson.empty()) {
         const auto parsed = nlohmann::json::parse(fileJson, nullptr, false);
         if (!parsed.is_discarded()) {
-            std::vector<linko::ValidationError> errors;
-            record.file = linko::FileMeta::fromBody(parsed, errors);
+            std::vector<herald::ValidationError> errors;
+            record.file = herald::FileMeta::fromBody(parsed, errors);
         }
     }
     record.seq = query.columnInt64(kColSeq);
@@ -489,8 +489,8 @@ auto conversationKey(const std::string &first, const std::string &second)
                           : second + kSeparator + first;
 }
 
-auto Store::storeMessage(linko::MessageRecord record)
-    -> std::optional<linko::MessageRecord> {
+auto Store::storeMessage(herald::MessageRecord record)
+    -> std::optional<herald::MessageRecord> {
     // Idempotent sends: the client-generated id decides. A duplicate stores
     // nothing and returns nullopt; the caller replays via messageById
     // (single connection + SQLITE_OPEN_FULLMUTEX serializes every
@@ -547,7 +547,7 @@ auto Store::storeMessage(linko::MessageRecord record)
 }
 
 auto Store::messageById(const std::string &msgId) const
-    -> std::optional<linko::MessageRecord> {
+    -> std::optional<herald::MessageRecord> {
     Statement query(db_, "SELECT id, conv, sender, recipient, text,"
                          " file_json, seq, ts FROM messages WHERE id = ?");
     query.bindText(1, msgId);
@@ -559,13 +559,13 @@ auto Store::messageById(const std::string &msgId) const
 
 auto Store::messagesAfter(const std::string &conversation,
                           std::int64_t afterSeq) const
-    -> std::vector<linko::MessageRecord> {
+    -> std::vector<herald::MessageRecord> {
     Statement query(db_, "SELECT id, conv, sender, recipient, text,"
                          " file_json, seq, ts FROM messages"
                          " WHERE conv = ? AND seq > ? ORDER BY seq ASC");
     query.bindText(1, conversation);
     query.bindInt64(2, afterSeq);
-    std::vector<linko::MessageRecord> messages;
+    std::vector<herald::MessageRecord> messages;
     while (query.step()) {
         messages.push_back(readMessageRow(query));
     }
