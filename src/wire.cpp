@@ -6,10 +6,10 @@
 namespace server {
 
 auto makeEnvelope(std::string_view type, nlohmann::json body,
-                  std::int64_t nowMs) -> linko::Envelope {
+                  std::int64_t nowMs) -> herald::Envelope {
     constexpr std::size_t kEnvelopeIdBytes = 16;
-    return linko::Envelope{
-        linko::kCurrentVersion,
+    return herald::Envelope{
+        herald::kCurrentVersion,
         std::string(type),
         randomHex(kEnvelopeIdBytes),
         nowMs,
@@ -17,8 +17,8 @@ auto makeEnvelope(std::string_view type, nlohmann::json body,
     };
 }
 
-auto toWire(const linko::Envelope &envelope) -> std::string {
-    return linko::serialize(envelope);
+auto toWire(const herald::Envelope &envelope) -> std::string {
+    return herald::serialize(envelope);
 }
 
 } // namespace server

@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-#include "linko/messages.hpp"
+#include "herald/messages.hpp"
 #include "server/wire.hpp"
 
 namespace server {
@@ -25,8 +25,8 @@ constexpr std::int64_t kRateWindowMs = 60 * kMsPerSecond;
 auto errorEnvelope(const std::string &code, const std::string &detail,
                    std::int64_t nowMs) -> std::string {
     const auto envelope =
-        makeEnvelope(linko::kTypeSessionError,
-                     linko::SessionError{code, detail}.toBody(), nowMs);
+        makeEnvelope(herald::kTypeSessionError,
+                     herald::SessionError{code, detail}.toBody(), nowMs);
     return toWire(envelope);
 }
 
@@ -49,7 +49,7 @@ WsSession::~WsSession() noexcept { // NOLINT(bugprone-exception-escape)
 void WsSession::run() {
     // Protocol v1 is text-only and bounded by the envelope size cap; a
     // bigger frame fails the read with message_too_big (close 1009).
-    stream_.read_message_max(linko::kMaxEnvelopeBytes);
+    stream_.read_message_max(herald::kMaxEnvelopeBytes);
     // The upgrade request bytes were consumed by the HTTP session, so the
     // accept is given the request explicitly (the no-argument form would
     // wait for another request and never complete).
@@ -116,7 +116,7 @@ void WsSession::handleWire(std::string_view wire) {
     }
     rateWindow_.push_back(now);
 
-    const auto result = linko::parseEnvelope(wire);
+    const auto result = herald::parseEnvelope(wire);
     if (result.unsupportedVersion) {
         static_cast<void>(send(errorEnvelope("unsupported_version", "", now)));
         close(kWsCloseNormal);
@@ -132,22 +132,22 @@ void WsSession::handleWire(std::string_view wire) {
         return;
     }
     const auto &envelope = *result.envelope;
-    if (envelope.type == linko::kTypeSessionPing) {
+    if (envelope.type == herald::kTypeSessionPing) {
         static_cast<void>(send(toWire(makeEnvelope(
-            linko::kTypeSessionPong, nlohmann::json::object(), now))));
+            herald::kTypeSessionPong, nlohmann::json::object(), now))));
         return;
     }
-    if (envelope.type == linko::kTypeSessionHello) {
-        std::vector<linko::ValidationError> helloErrors;
+    if (envelope.type == herald::kTypeSessionHello) {
+        std::vector<herald::ValidationError> helloErrors;
         const auto hello =
-            linko::SessionHello::fromBody(envelope.body, helloErrors);
+            herald::SessionHello::fromBody(envelope.body, helloErrors);
         if (!hello.has_value() || hello->user != device_.user) {
             static_cast<void>(send(errorEnvelope("hello_mismatch", "", now)));
             close(kWsCloseHelloMismatch);
         }
         return;
     }
-    if (envelope.type == linko::kTypePresenceChanged) {
+    if (envelope.type == herald::kTypePresenceChanged) {
         return; // presence is server-owned
     }
     if (envelope.type.rfind("call.", 0) == 0 ||

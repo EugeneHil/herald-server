@@ -1,6 +1,6 @@
 // Authenticated HTTP endpoints (Plan 3 Task 5): users prefix search and
 // TURN REST credentials. The credential is recomputed in the test from the
-// configured secret; the env-override test proves LINKO_TURN_SECRET wins.
+// configured secret; the env-override test proves HERALD_TURN_SECRET wins.
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -19,7 +19,7 @@
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 
-#include "linko/sha256.hpp"
+#include "herald/sha256.hpp"
 #include "server/http.hpp"
 #include "server/store.hpp"
 #include "util/test_cert.hpp"
@@ -83,7 +83,7 @@ auto expectedCredential(const std::string &secret, const std::string &username)
 // break the connection).
 auto freshDbPath(const std::string &name) -> std::string {
     const auto dbPath =
-        std::string(::testing::TempDir()) + "linko-tu-" + name + ".db";
+        std::string(::testing::TempDir()) + "herald-tu-" + name + ".db";
     for (const auto *const suffix : {"", "-wal", "-shm"}) {
         std::error_code ignored;
         std::filesystem::remove(dbPath + suffix, ignored);
@@ -139,7 +139,7 @@ class TurnUsersFixture {
     void seedUser(
         // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
         const std::string &user, const std::string &token) {
-        const auto tokenHash = linko::sha256Hex(
+        const auto tokenHash = herald::sha256Hex(
             std::vector<std::uint8_t>(token.begin(), token.end()));
         static_cast<void>(store_->registerDevice(user, tokenHash, kBaseMs));
     }
@@ -150,13 +150,13 @@ class TurnUsersFixture {
         const std::string &name, const std::string &fileTurnSecret)
         -> std::string {
         const auto path = std::filesystem::path(::testing::TempDir()) /
-                          ("linko-tu-" + name + ".json");
+                          ("herald-tu-" + name + ".json");
         std::ofstream output(path);
         // nlohmann serializes the path with proper JSON escaping - a raw
         // interpolation breaks on Windows, where the temp path contains
         // backslashes ("C:\Users\..." is an invalid JSON escape).
         nlohmann::json config = {
-            {"dataDir", std::string(::testing::TempDir()) + "linko-tu-data"},
+            {"dataDir", std::string(::testing::TempDir()) + "herald-tu-data"},
             {"port", kTestPort},
         };
         if (!fileTurnSecret.empty()) {
@@ -263,7 +263,7 @@ TEST(TurnUsers, TurnCredentialVerifies) {
 }
 
 TEST(TurnUsers, TurnSecretFromEnv) {
-    const ScopedEnv env("LINKO_TURN_SECRET", "env-secret");
+    const ScopedEnv env("HERALD_TURN_SECRET", "env-secret");
     TurnUsersFixture fixture("turn-env");
     fixture.seedUser("anna", "token-anna");
     const auto [status, body] = httpsGet("127.0.0.1", fixture.port(),

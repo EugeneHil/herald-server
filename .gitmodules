@@ -1,3 +1,3 @@
-[submodule "external/linko-core"]
-	path = external/linko-core
-	url = https://github.com/EugeneHil/linko-core.git
+[submodule "external/herald-core"]
+	path = external/herald-core
+	url = https://github.com/EugeneHil/herald-core.git

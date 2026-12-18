@@ -21,8 +21,8 @@
 #include <boost/beast/websocket/ssl.hpp>
 #include <nlohmann/json.hpp>
 
-#include "linko/messages.hpp"
-#include "linko/sha256.hpp"
+#include "herald/messages.hpp"
+#include "herald/sha256.hpp"
 #include "server/http.hpp"
 #include "server/hub.hpp"
 #include "server/log.hpp"
@@ -51,7 +51,7 @@ constexpr std::int64_t kReadUpto = 5;
 // stale rows would leak into assertions).
 auto freshDbPath(const std::string &prefix, const std::string &name)
     -> std::string {
-    const auto dbPath = std::string(::testing::TempDir()) + "linko-" + prefix +
+    const auto dbPath = std::string(::testing::TempDir()) + "herald-" + prefix +
                         "-" + name + ".db";
     for (const auto *const sidecar : {"", "-wal", "-shm"}) {
         std::error_code ignored;
@@ -138,8 +138,8 @@ class WsClient {
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 auto registerToken(server::Store &store, const std::string &user,
                    const std::string &token) -> void {
-    const auto tokenHash =
-        linko::sha256Hex(std::vector<std::uint8_t>(token.begin(), token.end()));
+    const auto tokenHash = herald::sha256Hex(
+        std::vector<std::uint8_t>(token.begin(), token.end()));
     static_cast<void>(store.registerDevice(user, tokenHash, kBaseMs));
 }
 
@@ -221,10 +221,10 @@ auto parseJson(const std::string &text) -> nlohmann::json {
 // Builds an envelope with a fresh id; only the test thread sends, so a
 // counter is enough and no id ever duplicates.
 auto wireEnvelope(std::string_view type, nlohmann::json body)
-    -> linko::Envelope {
+    -> herald::Envelope {
     static int nextId = 0;
     return {
-        linko::kCurrentVersion,
+        herald::kCurrentVersion,
         std::string(type),
         "w" + std::to_string(++nextId),
         kBaseMs,
@@ -249,7 +249,7 @@ auto deliverOf(const std::string &msgId)
     -> std::function<bool(const nlohmann::json &)> {
     // NOLINTNEXTLINE(bugprone-exception-escape)
     return [msgId](const nlohmann::json &frame) -> bool {
-        return frame.value("type", "") == linko::kTypeMsgDeliver &&
+        return frame.value("type", "") == herald::kTypeMsgDeliver &&
                frame.contains("body") && frame["body"].contains("message") &&
                frame["body"]["message"].value("id", "") == msgId;
     };
@@ -260,7 +260,7 @@ auto storedOf(const std::string &msgId)
     -> std::function<bool(const nlohmann::json &)> {
     // NOLINTNEXTLINE(bugprone-exception-escape)
     return [msgId](const nlohmann::json &frame) -> bool {
-        return frame.value("type", "") == linko::kTypeMsgStored &&
+        return frame.value("type", "") == herald::kTypeMsgStored &&
                frame.contains("body") && frame["body"].value("id", "") == msgId;
     };
 }
@@ -270,7 +270,7 @@ auto errorOf(std::string_view code)
     -> std::function<bool(const nlohmann::json &)> {
     // NOLINTNEXTLINE(bugprone-exception-escape)
     return [code](const nlohmann::json &frame) -> bool {
-        return frame.value("type", "") == linko::kTypeSessionError &&
+        return frame.value("type", "") == herald::kTypeSessionError &&
                frame.contains("body") &&
                frame["body"].value("code", "") == code;
     };
@@ -296,15 +296,15 @@ auto waitFor(WsClient &client,
 // pong (inclusive). Whatever the server pushed between the last action and
 // the probe is inside the returned window.
 auto drainUntilPong(WsClient &client) -> std::vector<std::string> {
-    client.sendText(linko::serialize(
-        wireEnvelope(linko::kTypeSessionPing, nlohmann::json::object())));
+    client.sendText(herald::serialize(
+        wireEnvelope(herald::kTypeSessionPing, nlohmann::json::object())));
     std::vector<std::string> frames;
     for (;;) {
         auto wire = client.receive();
         const auto parsed = parseJson(wire);
         frames.push_back(wire);
         if (!parsed.is_discarded() &&
-            parsed.value("type", "") == std::string(linko::kTypeSessionPong)) {
+            parsed.value("type", "") == std::string(herald::kTypeSessionPong)) {
             return frames;
         }
     }
@@ -331,7 +331,7 @@ auto deliverSeqs(const std::vector<std::string> &frames)
     for (const auto &wire : frames) {
         const auto parsed = parseJson(wire);
         if (!parsed.is_discarded() &&
-            parsed.value("type", "") == std::string(linko::kTypeMsgDeliver)) {
+            parsed.value("type", "") == std::string(herald::kTypeMsgDeliver)) {
             seqs.push_back(
                 parsed["body"]["message"].value("seq", std::int64_t{0}));
         }
@@ -341,14 +341,14 @@ auto deliverSeqs(const std::vector<std::string> &frames)
 
 auto msgSendBody(const std::string &msgId, const std::string &recipient,
                  const std::string &text) -> nlohmann::json {
-    return linko::MsgSend{msgId, recipient, text, std::nullopt}.toBody();
+    return herald::MsgSend{msgId, recipient, text, std::nullopt}.toBody();
 }
 
 // Stores `record`; fails the test and returns a default record when the
 // store rejects it (an explicit has_value() check, which the optional
 // access analyzer can see).
-auto expectStored(server::Store &store, const linko::MessageRecord &record,
-                  const std::string &what) -> linko::MessageRecord {
+auto expectStored(server::Store &store, const herald::MessageRecord &record,
+                  const std::string &what) -> herald::MessageRecord {
     const auto stored = store.storeMessage(record);
     if (!stored.has_value()) {
         ADD_FAILURE() << what;
@@ -359,8 +359,8 @@ auto expectStored(server::Store &store, const linko::MessageRecord &record,
 
 // Fails the test when the optional is empty; returns a default record
 // otherwise.
-auto expectPresent(const std::optional<linko::MessageRecord> &record,
-                   const std::string &what) -> linko::MessageRecord {
+auto expectPresent(const std::optional<herald::MessageRecord> &record,
+                   const std::string &what) -> herald::MessageRecord {
     if (!record.has_value()) {
         ADD_FAILURE() << what;
         return {};
@@ -375,8 +375,8 @@ auto expectPresent(const std::optional<linko::MessageRecord> &record,
 auto sendAndExpect(WsClient &sender, WsClient *receiver,
                    const std::string &msgId, const std::string &recipient,
                    const std::string &text) -> nlohmann::json {
-    sender.sendText(linko::serialize(wireEnvelope(
-        linko::kTypeMsgSend, msgSendBody(msgId, recipient, text))));
+    sender.sendText(herald::serialize(wireEnvelope(
+        herald::kTypeMsgSend, msgSendBody(msgId, recipient, text))));
     const auto stored = parseJson(waitFor(sender, storedOf(msgId)));
     if (stored.is_discarded()) {
         ADD_FAILURE() << "no msg.stored for " << msgId;
@@ -403,7 +403,7 @@ TEST(MessagingStore, StoreMessageAssignsSeqAndServerTs) {
     const auto store = storeTest("seq");
 
     const auto stored = expectStored(*store,
-                                     linko::MessageRecord{
+                                     herald::MessageRecord{
                                          "m1",
                                          "alice",
                                          "bob",
@@ -421,7 +421,7 @@ TEST(MessagingStore, StoreMessageAssignsSeqAndServerTs) {
 
     const auto storedSecond =
         expectStored(*store,
-                     linko::MessageRecord{
+                     herald::MessageRecord{
                          "m2",
                          "alice",
                          "bob",
@@ -436,7 +436,7 @@ TEST(MessagingStore, StoreMessageAssignsSeqAndServerTs) {
     // A different conversation counts from its own 1.
     const auto storedOther =
         expectStored(*store,
-                     linko::MessageRecord{
+                     herald::MessageRecord{
                          "m3",
                          "carol",
                          "dave",
@@ -453,7 +453,7 @@ TEST(MessagingStore, StoreMessageDuplicateIdReturnsNullopt) {
     const auto store = storeTest("dup");
 
     static_cast<void>(expectStored(*store,
-                                   linko::MessageRecord{
+                                   herald::MessageRecord{
                                        "m1",
                                        "alice",
                                        "bob",
@@ -466,7 +466,7 @@ TEST(MessagingStore, StoreMessageDuplicateIdReturnsNullopt) {
 
     // The same id with different content stores nothing (idempotent sends):
     // nullopt, and the original row is intact for the replay.
-    const linko::MessageRecord replay{
+    const herald::MessageRecord replay{
         "m1", "alice", "bob", "changed text", std::nullopt, 0, 0,
     };
     EXPECT_FALSE(store->storeMessage(replay).has_value());
@@ -543,8 +543,8 @@ TEST(MessagingStore, MessagesAfterOrdersBySeqAcrossDirections) {
 TEST(MessagingStore, MessageFileMetaRoundtrips) {
     const auto store = storeTest("file");
 
-    const linko::FileMeta meta{"report.pdf", 1024, "abc", "server", "file-1"};
-    linko::MessageRecord withFile{
+    const herald::FileMeta meta{"report.pdf", 1024, "abc", "server", "file-1"};
+    herald::MessageRecord withFile{
         "m1", "alice", "bob", "see attached", meta, 0, 0,
     };
     const auto stored = store->storeMessage(withFile);
@@ -605,8 +605,8 @@ TEST(Messaging, SendStoredAndDeliveredOnline) {
     WsClient alice("token-alice", fixture.port());
     WsClient bob("token-bob", fixture.port());
 
-    alice.sendText(linko::serialize(
-        wireEnvelope(linko::kTypeMsgSend, msgSendBody("m1", "bob", "hi"))));
+    alice.sendText(herald::serialize(
+        wireEnvelope(herald::kTypeMsgSend, msgSendBody("m1", "bob", "hi"))));
 
     const auto storedWire = waitFor(alice, storedOf("m1"));
     ASSERT_FALSE(storedWire.empty());
@@ -636,8 +636,8 @@ TEST(Messaging, DuplicateSendReturnsOriginalSeq) {
     sendAndExpect(alice, &bob, "m1", "bob", "hi");
 
     // The replay gets the original seq back and stores nothing new.
-    alice.sendText(linko::serialize(wireEnvelope(
-        linko::kTypeMsgSend, msgSendBody("m1", "bob", "changed text"))));
+    alice.sendText(herald::serialize(wireEnvelope(
+        herald::kTypeMsgSend, msgSendBody("m1", "bob", "changed text"))));
     const auto replayWire = waitFor(alice, storedOf("m1"));
     ASSERT_FALSE(replayWire.empty());
     EXPECT_EQ(parseJson(replayWire)["body"].value("seq", 0), 1);
@@ -645,9 +645,9 @@ TEST(Messaging, DuplicateSendReturnsOriginalSeq) {
     // Exactly one message row exists, and the online peer saw no second
     // deliver: the sync replay returns the single row and the drain bounds
     // the window.
-    bob.sendText(linko::serialize(wireEnvelope(
-        linko::kTypeMsgSync,
-        linko::MsgSync{server::conversationKey("alice", "bob"), 0}.toBody())));
+    bob.sendText(herald::serialize(wireEnvelope(
+        herald::kTypeMsgSync,
+        herald::MsgSync{server::conversationKey("alice", "bob"), 0}.toBody())));
     const auto drained = drainUntilPong(bob);
     EXPECT_EQ(countDelivers(drained, "m1"), 1);
 }
@@ -700,18 +700,19 @@ TEST(Messaging, AckForwardedAndWatermarksAdvance) {
     // The body names the CONVERSATION (the canonical key, like the real
     // client sends), not the peer's username.
     const auto conversation = server::conversationKey("alice", "bob");
-    bob.sendText(linko::serialize(wireEnvelope(
-        linko::kTypeMsgAckDelivered, linko::MsgAck{conversation, 2}.toBody())));
-    const auto ackWire = waitFor(alice, typeIs(linko::kTypeMsgAckDelivered));
+    bob.sendText(herald::serialize(
+        wireEnvelope(herald::kTypeMsgAckDelivered,
+                     herald::MsgAck{conversation, 2}.toBody())));
+    const auto ackWire = waitFor(alice, typeIs(herald::kTypeMsgAckDelivered));
     ASSERT_FALSE(ackWire.empty());
     // The envelope is forwarded unchanged: same body the client sent.
     const auto ack = parseJson(ackWire);
     EXPECT_EQ(ack["body"].value("conversation", ""), conversation);
     EXPECT_EQ(ack["body"].value("uptoSeq", 0), 2);
 
-    bob.sendText(linko::serialize(wireEnvelope(
-        linko::kTypeMsgAckRead, linko::MsgAck{conversation, 2}.toBody())));
-    ASSERT_FALSE(waitFor(alice, typeIs(linko::kTypeMsgAckRead)).empty());
+    bob.sendText(herald::serialize(wireEnvelope(
+        herald::kTypeMsgAckRead, herald::MsgAck{conversation, 2}.toBody())));
+    ASSERT_FALSE(waitFor(alice, typeIs(herald::kTypeMsgAckRead)).empty());
 
     // Holder bob's watermarks for the alice conversation moved.
     const auto receipts = fixture.store().receiptsOf(
@@ -731,10 +732,10 @@ TEST(Messaging, AckWithNonKeyConversationDropped) {
 
     // A bare username names no conversation: acks and syncs carry the
     // canonical conversation key, anything else is dropped whole.
-    bob.sendText(linko::serialize(wireEnvelope(
-        linko::kTypeMsgAckDelivered, linko::MsgAck{"alice", 1}.toBody())));
-    bob.sendText(linko::serialize(wireEnvelope(
-        linko::kTypeMsgAckRead, linko::MsgAck{"alice", 1}.toBody())));
+    bob.sendText(herald::serialize(wireEnvelope(
+        herald::kTypeMsgAckDelivered, herald::MsgAck{"alice", 1}.toBody())));
+    bob.sendText(herald::serialize(wireEnvelope(
+        herald::kTypeMsgAckRead, herald::MsgAck{"alice", 1}.toBody())));
 
     // The pong proves bob's session handled both acks: frames are read
     // sequentially per connection, so nothing ack-shaped is still queued.
@@ -757,14 +758,16 @@ TEST(Messaging, ReceiptsNeverRegress) {
     sendAndExpect(alice, &bob, "m1", "bob", "one");
 
     const auto conversation = server::conversationKey("alice", "bob");
-    bob.sendText(linko::serialize(wireEnvelope(
-        linko::kTypeMsgAckDelivered, linko::MsgAck{conversation, 1}.toBody())));
-    ASSERT_FALSE(waitFor(alice, typeIs(linko::kTypeMsgAckDelivered)).empty());
+    bob.sendText(herald::serialize(
+        wireEnvelope(herald::kTypeMsgAckDelivered,
+                     herald::MsgAck{conversation, 1}.toBody())));
+    ASSERT_FALSE(waitFor(alice, typeIs(herald::kTypeMsgAckDelivered)).empty());
 
     // A stale ack (lower uptoSeq) is forwarded but moves nothing backwards.
-    bob.sendText(linko::serialize(wireEnvelope(
-        linko::kTypeMsgAckDelivered, linko::MsgAck{conversation, 1}.toBody())));
-    ASSERT_FALSE(waitFor(alice, typeIs(linko::kTypeMsgAckDelivered)).empty());
+    bob.sendText(herald::serialize(
+        wireEnvelope(herald::kTypeMsgAckDelivered,
+                     herald::MsgAck{conversation, 1}.toBody())));
+    ASSERT_FALSE(waitFor(alice, typeIs(herald::kTypeMsgAckDelivered)).empty());
 
     const auto receipts = fixture.store().receiptsOf(
         server::conversationKey("alice", "bob"), "bob", "alice");
@@ -781,9 +784,9 @@ TEST(Messaging, SyncAfterSeq) {
     sendAndExpect(alice, nullptr, "m2", "bob", "two");
     sendAndExpect(alice, nullptr, "m3", "bob", "three");
 
-    alice.sendText(linko::serialize(wireEnvelope(
-        linko::kTypeMsgSync,
-        linko::MsgSync{server::conversationKey("alice", "bob"), 1}.toBody())));
+    alice.sendText(herald::serialize(wireEnvelope(
+        herald::kTypeMsgSync,
+        herald::MsgSync{server::conversationKey("alice", "bob"), 1}.toBody())));
     // Everything after seq 1, in seq order; seq 1 itself is not resent.
     const auto seqs = deliverSeqs(drainUntilPong(alice));
     ASSERT_EQ(seqs.size(), 2U);
@@ -795,8 +798,8 @@ TEST(Messaging, SendToUnknownUserRejected) {
     registerToken(fixture.store(), "alice", "token-alice");
     WsClient alice("token-alice", fixture.port());
 
-    alice.sendText(linko::serialize(wireEnvelope(
-        linko::kTypeMsgSend, msgSendBody("m1", "ghost", "into the void"))));
+    alice.sendText(herald::serialize(wireEnvelope(
+        herald::kTypeMsgSend, msgSendBody("m1", "ghost", "into the void"))));
 
     ASSERT_FALSE(waitFor(alice, errorOf("user_not_found")).empty());
 

@@ -19,7 +19,7 @@
 
 #include <deque>
 
-#include "linko/envelope.hpp"
+#include "herald/envelope.hpp"
 #include "server/config.hpp"
 #include "server/hub.hpp"
 #include "server/store.hpp"
@@ -50,7 +50,7 @@ class ProtocolSink {
     auto operator=(const ProtocolSink &) -> ProtocolSink & = delete;
 
     virtual void onEnvelope(const std::string &fromUser,
-                            const linko::Envelope &envelope,
+                            const herald::Envelope &envelope,
                             std::int64_t deviceId) = 0;
     virtual void onSocketDrop(const std::string &user) = 0;
 };
@@ -59,7 +59,7 @@ class ProtocolSink {
 class NullSink final : public ProtocolSink {
   public:
     void onEnvelope(const std::string & /*fromUser*/,
-                    const linko::Envelope & /*envelope*/,
+                    const herald::Envelope & /*envelope*/,
                     std::int64_t /*deviceId*/) override {}
     void onSocketDrop(const std::string & /*user*/) override {}
 };

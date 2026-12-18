@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
-  "name": "linko-server",
+  "name": "herald-server",
   "version": "0.1.0",
   "dependencies": [
     {

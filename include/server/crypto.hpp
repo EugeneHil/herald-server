@@ -1,6 +1,6 @@
 // Crypto helpers for the server (design spec 4.5/4.6/6): random identifiers
 // and the SPKI pin the apps validate the self-signed certificate against.
-// Hashing deliberately reuses linko::sha256Hex from the core submodule -
+// Hashing deliberately reuses herald::sha256Hex from the core submodule -
 // this repo has exactly one digest implementation (ADR-0002/ADR-0003).
 #pragma once
 
@@ -27,7 +27,7 @@ struct GeneratedCertPaths {
     std::string keyFile;
 };
 
-// Generates a self-signed ECDSA P-256 certificate (CN=linko, valid 3650
+// Generates a self-signed ECDSA P-256 certificate (CN=herald, valid 3650
 // days) and matching key into `outDir` as server.crt / server.key, creating
 // the directory if needed (Plan 3 Task 10). The key file is owner-only
 // (POSIX 0600; on Windows its DACL is rewritten to the owner alone - the

@@ -46,7 +46,7 @@ class FakeClock {
 
 struct Fixture {
     explicit Fixture(const std::string &name)
-        : dbPath(std::string(::testing::TempDir()) + "linko-store-" + name +
+        : dbPath(std::string(::testing::TempDir()) + "herald-store-" + name +
                  ".db"),
           clock(kBaseMs) {
         removeDb(dbPath);

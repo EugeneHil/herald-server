@@ -20,8 +20,8 @@
 #include <boost/beast/websocket/ssl.hpp>
 #include <nlohmann/json.hpp>
 
-#include "linko/messages.hpp"
-#include "linko/sha256.hpp"
+#include "herald/messages.hpp"
+#include "herald/sha256.hpp"
 #include "server/http.hpp"
 #include "server/hub.hpp"
 #include "server/log.hpp"
@@ -50,7 +50,7 @@ constexpr auto kDropPollQuantum = std::chrono::milliseconds(10);
 // break the connection).
 auto freshWsDbPath(const std::string &name) -> std::string {
     const auto dbPath =
-        std::string(::testing::TempDir()) + "linko-ws-" + name + ".db";
+        std::string(::testing::TempDir()) + "herald-ws-" + name + ".db";
     for (const auto *const suffix : {"", "-wal", "-shm"}) {
         std::error_code ignored;
         std::filesystem::remove(dbPath + suffix, ignored);
@@ -130,8 +130,8 @@ class WsClient {
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 auto registerDeviceToken(server::Store &store, const std::string &user,
                          const std::string &token) -> void {
-    const auto tokenHash =
-        linko::sha256Hex(std::vector<std::uint8_t>(token.begin(), token.end()));
+    const auto tokenHash = herald::sha256Hex(
+        std::vector<std::uint8_t>(token.begin(), token.end()));
     static_cast<void>(store.registerDevice(user, tokenHash, kBaseMs));
 }
 
@@ -188,7 +188,7 @@ class WsFixture {
       public:
         int drops = 0;
         void onEnvelope(const std::string & /*fromUser*/,
-                        const linko::Envelope & /*envelope*/,
+                        const herald::Envelope & /*envelope*/,
                         std::int64_t /*deviceId*/) override {}
         void onSocketDrop(const std::string & /*user*/) override { ++drops; }
     };
@@ -215,7 +215,7 @@ auto parseJson(const std::string &text) -> nlohmann::json {
 
 // The envelope "type" of a wire string; "" when unparseable.
 auto wireType(const std::string &wire) -> std::string {
-    const auto parsed = linko::parseEnvelope(wire);
+    const auto parsed = herald::parseEnvelope(wire);
     if (!parsed.envelope.has_value()) {
         return "";
     }
@@ -283,16 +283,16 @@ TEST(Ws, PingGetsPong) {
     WsClient anna("token-anna", fixture.port());
     static_cast<void>(anna.receive());
 
-    const auto ping = linko::Envelope{
-        linko::kCurrentVersion,
-        std::string(linko::kTypeSessionPing),
+    const auto ping = herald::Envelope{
+        herald::kCurrentVersion,
+        std::string(herald::kTypeSessionPing),
         "p1",
         kBaseMs,
         nlohmann::json::object(),
     };
-    anna.sendText(linko::serialize(ping));
+    anna.sendText(herald::serialize(ping));
     const auto pong = anna.receive();
-    EXPECT_EQ(wireType(pong), std::string(linko::kTypeSessionPong));
+    EXPECT_EQ(wireType(pong), std::string(herald::kTypeSessionPong));
 }
 
 TEST(Ws, OversizedFrameCloses) {
@@ -301,7 +301,7 @@ TEST(Ws, OversizedFrameCloses) {
     WsClient anna("token-anna", fixture.port());
     static_cast<void>(anna.receive());
 
-    const std::string oversized(linko::kMaxEnvelopeBytes + kOversizeExtraBytes,
+    const std::string oversized(herald::kMaxEnvelopeBytes + kOversizeExtraBytes,
                                 'x');
     anna.sendText(oversized);
     static_cast<void>(anna.receive());
@@ -316,22 +316,22 @@ TEST(Ws, RateLimitedConnectionClosed) {
     WsClient anna("token-anna", fixture.port());
     static_cast<void>(anna.receive());
 
-    const auto ping = linko::Envelope{
-        linko::kCurrentVersion,
-        std::string(linko::kTypeSessionPing),
+    const auto ping = herald::Envelope{
+        herald::kCurrentVersion,
+        std::string(herald::kTypeSessionPing),
         "p",
         kBaseMs,
         nlohmann::json::object(),
     };
-    anna.sendText(linko::serialize(ping));
-    anna.sendText(linko::serialize(ping));
-    anna.sendText(linko::serialize(ping)); // over the budget of 2
+    anna.sendText(herald::serialize(ping));
+    anna.sendText(herald::serialize(ping));
+    anna.sendText(herald::serialize(ping)); // over the budget of 2
 
     // Two pongs, then the rate_limited error, then the server closes 4002.
     bool sawRateLimited = false;
     for (int i = 0; i < 4 && !sawRateLimited; ++i) {
         const auto wire = anna.receive();
-        if (wireType(wire) == std::string(linko::kTypeSessionError)) {
+        if (wireType(wire) == std::string(herald::kTypeSessionError)) {
             const auto parsed = parseJson(wire);
             EXPECT_EQ(parsed.at("body").value("code", ""), "rate_limited");
             sawRateLimited = true;
@@ -354,7 +354,7 @@ TEST(Ws, IdleConnectionClosed) {
     // next 100 ms idle check close the connection - no sleeps in the test.
     fixture.clock().advance(kIdleAdvanceMs);
     const auto idleError = anna.receive();
-    EXPECT_EQ(wireType(idleError), std::string(linko::kTypeSessionError));
+    EXPECT_EQ(wireType(idleError), std::string(herald::kTypeSessionError));
     static_cast<void>(anna.receive()); // the close frame
     EXPECT_EQ(anna.closeCode(), 1000);
 }
@@ -365,16 +365,16 @@ TEST(Ws, UnsupportedVersionGetsErrorAndClose) {
     WsClient anna("token-anna", fixture.port());
     static_cast<void>(anna.receive());
 
-    const auto versionTwo = linko::Envelope{
+    const auto versionTwo = herald::Envelope{
         2,
-        std::string(linko::kTypeSessionPing),
+        std::string(herald::kTypeSessionPing),
         "v2",
         kBaseMs,
         nlohmann::json::object(),
     };
-    anna.sendText(linko::serialize(versionTwo));
+    anna.sendText(herald::serialize(versionTwo));
     const auto error = anna.receive();
-    EXPECT_EQ(wireType(error), std::string(linko::kTypeSessionError));
+    EXPECT_EQ(wireType(error), std::string(herald::kTypeSessionError));
     const auto parsed = parseJson(error);
     EXPECT_EQ(parsed.at("body").value("code", ""), "unsupported_version");
     static_cast<void>(anna.receive());
@@ -389,19 +389,19 @@ TEST(Ws, MalformedEnvelopeAnsweredWithError) {
 
     anna.sendText("not json at all");
     const auto error = anna.receive();
-    EXPECT_EQ(wireType(error), std::string(linko::kTypeSessionError));
+    EXPECT_EQ(wireType(error), std::string(herald::kTypeSessionError));
     const auto parsed = parseJson(error);
     EXPECT_EQ(parsed.at("body").value("code", ""), "invalid_envelope");
     // The connection stays open: a follow-up ping still gets a pong.
-    const auto ping = linko::Envelope{
-        linko::kCurrentVersion,
-        std::string(linko::kTypeSessionPing),
+    const auto ping = herald::Envelope{
+        herald::kCurrentVersion,
+        std::string(herald::kTypeSessionPing),
         "p",
         kBaseMs,
         nlohmann::json::object(),
     };
-    anna.sendText(linko::serialize(ping));
-    EXPECT_EQ(wireType(anna.receive()), std::string(linko::kTypeSessionPong));
+    anna.sendText(herald::serialize(ping));
+    EXPECT_EQ(wireType(anna.receive()), std::string(herald::kTypeSessionPong));
 }
 
 TEST(Ws, HelloMismatchCloses) {
@@ -410,14 +410,14 @@ TEST(Ws, HelloMismatchCloses) {
     WsClient anna("token-anna", fixture.port());
     static_cast<void>(anna.receive());
 
-    const auto hello = linko::Envelope{
-        linko::kCurrentVersion,
-        std::string(linko::kTypeSessionHello),
+    const auto hello = herald::Envelope{
+        herald::kCurrentVersion,
+        std::string(herald::kTypeSessionHello),
         "h",
         kBaseMs,
-        linko::SessionHello{"bob", "device"}.toBody(),
+        herald::SessionHello{"bob", "device"}.toBody(),
     };
-    anna.sendText(linko::serialize(hello));
+    anna.sendText(herald::serialize(hello));
     const auto error = anna.receive();
     const auto parsed = parseJson(error);
     EXPECT_EQ(parsed.at("body").value("code", ""), "hello_mismatch");
@@ -431,24 +431,24 @@ TEST(Ws, ClientPresenceIgnored) {
     WsClient anna("token-anna", fixture.port());
     static_cast<void>(anna.receive());
 
-    const auto presence = linko::Envelope{
-        linko::kCurrentVersion,
-        std::string(linko::kTypePresenceChanged),
+    const auto presence = herald::Envelope{
+        herald::kCurrentVersion,
+        std::string(herald::kTypePresenceChanged),
         "pr",
         kBaseMs,
-        linko::PresenceChanged{"bob", true}.toBody(),
+        herald::PresenceChanged{"bob", true}.toBody(),
     };
-    anna.sendText(linko::serialize(presence));
+    anna.sendText(herald::serialize(presence));
     // Ignored: the next ping is answered normally.
-    const auto ping = linko::Envelope{
-        linko::kCurrentVersion,
-        std::string(linko::kTypeSessionPing),
+    const auto ping = herald::Envelope{
+        herald::kCurrentVersion,
+        std::string(herald::kTypeSessionPing),
         "p",
         kBaseMs,
         nlohmann::json::object(),
     };
-    anna.sendText(linko::serialize(ping));
-    EXPECT_EQ(wireType(anna.receive()), std::string(linko::kTypeSessionPong));
+    anna.sendText(herald::serialize(ping));
+    EXPECT_EQ(wireType(anna.receive()), std::string(herald::kTypeSessionPong));
 }
 
 TEST(Ws, SocketDropNotifiesSink) {
