@@ -10,7 +10,7 @@
 #include <openssl/rand.h>
 #include <openssl/x509.h>
 
-#include "linko/sha256.hpp"
+#include "herald/sha256.hpp"
 
 namespace server {
 namespace {
@@ -63,11 +63,11 @@ auto spkiPinOfCertFile(const std::string &pemPath) -> std::string {
     X509_free(certificate);
 
     // The digest implementation is the core's (no second SHA-256 here).
-    const linko::Sha256Digest digest = linko::sha256(der);
+    const herald::Sha256Digest digest = herald::sha256(der);
     std::array<unsigned char, kSpkiPinBufferBytes> encoded{};
     const int encodedLength =
         EVP_EncodeBlock(encoded.data(), digest.data(),
-                        static_cast<int>(linko::kSha256DigestBytes));
+                        static_cast<int>(herald::kSha256DigestBytes));
     return {reinterpret_cast<const char *>(encoded.data()),
             static_cast<std::size_t>(encodedLength)};
 }

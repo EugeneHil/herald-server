@@ -160,29 +160,29 @@ void applyFileValues(const nlohmann::json &root, Config &config) {
 
 void applyEnvOverrides(Config &config) {
     // Environment wins over the file (design spec 4.5 "Config").
-    if (const auto value = environmentValue("LINKO_BIND")) {
+    if (const auto value = environmentValue("HERALD_BIND")) {
         config.bind = *value;
     }
-    if (const auto value = environmentValue("LINKO_PORT")) {
+    if (const auto value = environmentValue("HERALD_PORT")) {
         try {
             config.port = std::stoi(*value);
         } catch (const std::exception &) {
-            throw std::runtime_error("config: LINKO_PORT must be an integer");
+            throw std::runtime_error("config: HERALD_PORT must be an integer");
         }
     }
-    if (const auto value = environmentValue("LINKO_DATA_DIR")) {
+    if (const auto value = environmentValue("HERALD_DATA_DIR")) {
         config.dataDir = *value;
     }
-    if (const auto value = environmentValue("LINKO_TLS_CERT")) {
+    if (const auto value = environmentValue("HERALD_TLS_CERT")) {
         config.certFile = *value;
     }
-    if (const auto value = environmentValue("LINKO_TLS_KEY")) {
+    if (const auto value = environmentValue("HERALD_TLS_KEY")) {
         config.keyFile = *value;
     }
-    if (const auto value = environmentValue("LINKO_TURN_SECRET")) {
+    if (const auto value = environmentValue("HERALD_TURN_SECRET")) {
         config.turnSecret = *value;
     }
-    if (const auto value = environmentValue("LINKO_PUBLIC_HOST")) {
+    if (const auto value = environmentValue("HERALD_PUBLIC_HOST")) {
         config.publicHost = *value;
     }
 }

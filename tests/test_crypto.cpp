@@ -11,7 +11,7 @@
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 
-#include "linko/sha256.hpp"
+#include "herald/sha256.hpp"
 #include "server/crypto.hpp"
 #include "util/test_cert.hpp"
 
@@ -63,11 +63,11 @@ TEST(Crypto, RandomHexUnique) {
 }
 
 TEST(Crypto, Sha256DelegatesToCoreKat) {
-    // FIPS 180-4 known answer, computed through linko::sha256Hex - the only
+    // FIPS 180-4 known answer, computed through herald::sha256Hex - the only
     // digest implementation this repository uses (ADR-0002/0003).
     const std::vector<std::uint8_t> input{'a', 'b', 'c'};
     EXPECT_EQ(
-        linko::sha256Hex(input),
+        herald::sha256Hex(input),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 }
 

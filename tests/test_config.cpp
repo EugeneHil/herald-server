@@ -18,7 +18,7 @@ namespace {
 auto writeTempConfig(const std::string &name, const std::string &body)
     -> std::string {
     const auto path = std::filesystem::path(::testing::TempDir()) /
-                      ("linko-" + name + ".json");
+                      ("herald-" + name + ".json");
     std::ofstream output(path);
     output << body;
     output.close();
@@ -60,7 +60,7 @@ class ScopedEnv {
 } // namespace
 
 TEST(Config, ParsesExampleConfig) {
-    const auto config = server::loadConfig(std::string(LINKO_REPO_ROOT) +
+    const auto config = server::loadConfig(std::string(HERALD_REPO_ROOT) +
                                            "/config.example.json");
     EXPECT_EQ(config.bind, "0.0.0.0");
     EXPECT_EQ(config.port, 443);
@@ -106,8 +106,8 @@ TEST(Config, UnknownLimitKeyRejectedWithName) {
 TEST(Config, EnvOverridesFile) {
     const auto path =
         writeTempConfig("env", R"({"port": 443, "turnSecret": "file-secret"})");
-    const ScopedEnv port("LINKO_PORT", "8443");
-    const ScopedEnv secret("LINKO_TURN_SECRET", "env-secret");
+    const ScopedEnv port("HERALD_PORT", "8443");
+    const ScopedEnv secret("HERALD_TURN_SECRET", "env-secret");
     const auto config = server::loadConfig(path);
     EXPECT_EQ(config.port, 8443);
     EXPECT_EQ(config.turnSecret, "env-secret");
@@ -115,11 +115,11 @@ TEST(Config, EnvOverridesFile) {
 
 TEST(Config, DerivedTurnUrisFollowPublicHost) {
     const auto path = writeTempConfig("derive-turn", R"({})");
-    const ScopedEnv host("LINKO_PUBLIC_HOST", "linko.example.net");
+    const ScopedEnv host("HERALD_PUBLIC_HOST", "herald.example.net");
     const auto config = server::loadConfig(path);
     ASSERT_EQ(config.turnUris.size(), 2U);
-    EXPECT_EQ(config.turnUris[0], "turn:linko.example.net:3478?transport=udp");
-    EXPECT_EQ(config.turnUris[1], "turn:linko.example.net:3478?transport=tcp");
+    EXPECT_EQ(config.turnUris[0], "turn:herald.example.net:3478?transport=udp");
+    EXPECT_EQ(config.turnUris[1], "turn:herald.example.net:3478?transport=tcp");
 }
 
 TEST(Log, RequestLogLineShape) {

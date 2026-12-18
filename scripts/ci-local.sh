@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Local CI for linko-server: configure + build + ctest on the host preset,
+# Local CI for herald-server: configure + build + ctest on the host preset,
 # clang-format and clang-tidy checks, and on macOS an llvm-cov coverage
-# report (same scheme as linko-core's; the >= 80 % gate itself is enforced
+# report (same scheme as herald-core's; the >= 80 % gate itself is enforced
 # by the CI workflow, Task 11). Usage: scripts/ci-local.sh [preset]
 # (default preset: macos on macOS, linux elsewhere)
 set -euo pipefail
@@ -36,7 +36,7 @@ cmake --build --preset "$preset"
 ctest --preset "$preset"
 
 # Every server C++ file we track must live in include/, src/ or tests/;
-# the linko-core submodule under external/ has its own checks in its own
+# the herald-core submodule under external/ has its own checks in its own
 # repository and is deliberately excluded here.
 sources=()
 while IFS= read -r f; do

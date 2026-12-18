@@ -9,7 +9,7 @@
 #include <chrono>
 #include <utility>
 
-#include "linko/messages.hpp"
+#include "herald/messages.hpp"
 #include "server/wire.hpp"
 
 namespace server {
@@ -31,29 +31,29 @@ CallRegistry::CallRegistry(Hub &hub, const Limits &limits, Clock nowMs,
       executor_(std::move(timers)) {}
 
 void CallRegistry::onEnvelope(const std::string &fromUser,
-                              const linko::Envelope &envelope,
+                              const herald::Envelope &envelope,
                               std::int64_t /*deviceId*/) {
     const auto wire = toWire(envelope);
     const std::scoped_lock lock(mutex_);
-    if (envelope.type == linko::kTypeCallInvite) {
+    if (envelope.type == herald::kTypeCallInvite) {
         handleInvite(fromUser, envelope, wire);
         return;
     }
-    if (envelope.type == linko::kTypeCallRinging ||
-        envelope.type == linko::kTypeCallAccept ||
-        envelope.type == linko::kTypeCallReject ||
-        envelope.type == linko::kTypeCallBusy ||
-        envelope.type == linko::kTypeCallCancel ||
-        envelope.type == linko::kTypeCallHangup) {
+    if (envelope.type == herald::kTypeCallRinging ||
+        envelope.type == herald::kTypeCallAccept ||
+        envelope.type == herald::kTypeCallReject ||
+        envelope.type == herald::kTypeCallBusy ||
+        envelope.type == herald::kTypeCallCancel ||
+        envelope.type == herald::kTypeCallHangup) {
         handleLifecycle(fromUser, envelope, wire);
         return;
     }
-    if (envelope.type == linko::kTypeCallOffer ||
-        envelope.type == linko::kTypeCallAnswer ||
-        envelope.type == linko::kTypeCallIce ||
-        envelope.type == linko::kTypeCallIceRestart ||
+    if (envelope.type == herald::kTypeCallOffer ||
+        envelope.type == herald::kTypeCallAnswer ||
+        envelope.type == herald::kTypeCallIce ||
+        envelope.type == herald::kTypeCallIceRestart ||
         envelope.type.rfind("file.", 0) == 0) {
-        if (envelope.type == linko::kTypeFileOffer &&
+        if (envelope.type == herald::kTypeFileOffer &&
             handleOfferCap(fromUser, envelope)) {
             return;
         }
@@ -73,15 +73,15 @@ void CallRegistry::onSocketDrop(const std::string &user) {
         // where it would ignore it (OutgoingRinging); the erase below is
         // what really ends the entry. The peer learns the call is over with
         // a server-built hangup.
-        linko::CallEvent event;
-        event.kind = linko::CallEvent::RemoteHangup;
+        herald::CallEvent event;
+        event.kind = herald::CallEvent::RemoteHangup;
         event.callId = entry->first;
         event.peer = peerOf(call, user);
-        static_cast<void>(linko::applyEvent(call.state, event));
+        static_cast<void>(herald::applyEvent(call.state, event));
         const auto peer = peerOf(call, user);
         const auto hangup = makeEnvelope(
-            linko::kTypeCallHangup,
-            linko::CallEnd{entry->first, std::nullopt}.toBody(), nowMs_());
+            herald::kTypeCallHangup,
+            herald::CallEnd{entry->first, std::nullopt}.toBody(), nowMs_());
         call.ring.reset();
         call.connect.reset();
         sendEnvelope(peer, hangup);
@@ -90,10 +90,10 @@ void CallRegistry::onSocketDrop(const std::string &user) {
 }
 
 void CallRegistry::handleInvite(const std::string &fromUser,
-                                const linko::Envelope &envelope,
+                                const herald::Envelope &envelope,
                                 const std::string &wire) {
-    std::vector<linko::ValidationError> errors;
-    const auto invite = linko::CallInvite::fromBody(envelope.body, errors);
+    std::vector<herald::ValidationError> errors;
+    const auto invite = herald::CallInvite::fromBody(envelope.body, errors);
     if (!invite.has_value()) {
         return; // malformed body: dropped (see the header comment)
     }
@@ -103,17 +103,17 @@ void CallRegistry::handleInvite(const std::string &fromUser,
     if (isBusy(invite->to)) {
         sendEnvelope(
             fromUser,
-            makeEnvelope(linko::kTypeCallBusy,
-                         linko::CallEnd{invite->callId, std::nullopt}.toBody(),
+            makeEnvelope(herald::kTypeCallBusy,
+                         herald::CallEnd{invite->callId, std::nullopt}.toBody(),
                          nowMs_()));
         return;
     }
-    linko::CallEvent event;
-    event.kind = linko::CallEvent::LocalInvite;
+    herald::CallEvent event;
+    event.kind = herald::CallEvent::LocalInvite;
     event.callId = invite->callId;
     event.peer = invite->to;
     event.video = invite->media == "video";
-    const auto transition = linko::applyEvent(linko::CallState(), event);
+    const auto transition = herald::applyEvent(herald::CallState(), event);
     Call call;
     call.state = transition.next;
     call.caller = fromUser;
@@ -127,7 +127,7 @@ void CallRegistry::handleInvite(const std::string &fromUser,
     // the ring budget; both effects are addressed to this entry.
     relay(entry->second.callee, wire);
     for (const auto &effect : transition.effects) {
-        if (effect.kind == linko::Effect::StartTimer) {
+        if (effect.kind == herald::Effect::StartTimer) {
             armTimer(invite->callId, entry->second, Which::Ring,
                      effect.timeoutMs);
         }
@@ -135,20 +135,20 @@ void CallRegistry::handleInvite(const std::string &fromUser,
 }
 
 void CallRegistry::handleLifecycle(const std::string &fromUser,
-                                   const linko::Envelope &envelope,
+                                   const herald::Envelope &envelope,
                                    const std::string &wire) {
     // Extract the callId with the typed body parser of the message family.
-    std::vector<linko::ValidationError> errors;
+    std::vector<herald::ValidationError> errors;
     std::string callId;
-    if (envelope.type == linko::kTypeCallRinging ||
-        envelope.type == linko::kTypeCallAccept) {
-        const auto body = linko::CallRef::fromBody(envelope.body, errors);
+    if (envelope.type == herald::kTypeCallRinging ||
+        envelope.type == herald::kTypeCallAccept) {
+        const auto body = herald::CallRef::fromBody(envelope.body, errors);
         if (!body.has_value()) {
             return;
         }
         callId = body->callId;
     } else {
-        const auto body = linko::CallEnd::fromBody(envelope.body, errors);
+        const auto body = herald::CallEnd::fromBody(envelope.body, errors);
         if (!body.has_value()) {
             return;
         }
@@ -162,7 +162,7 @@ void CallRegistry::handleLifecycle(const std::string &fromUser,
     auto &call = entry->second;
     const bool fromCaller = fromUser == call.caller;
 
-    if (envelope.type == linko::kTypeCallHangup) {
+    if (envelope.type == herald::kTypeCallHangup) {
         // Definitive intent from either side: relay from any live state and
         // end the entry. The server's machine stays in Connecting after an
         // accept (it never sees IceConnected), so gating a caller's hangup
@@ -173,36 +173,36 @@ void CallRegistry::handleLifecycle(const std::string &fromUser,
         static_cast<void>(calls_.erase(entry));
         return;
     }
-    if (envelope.type == linko::kTypeCallRinging) {
+    if (envelope.type == herald::kTypeCallRinging) {
         // Progress ping, ignored by the machine by design; relay it only
         // while the call is still ringing so duplicates after accept stop.
-        if (call.state.kind == linko::CallStateKind::OutgoingRinging) {
+        if (call.state.kind == herald::CallStateKind::OutgoingRinging) {
             relay(peerOf(call, fromUser), wire);
         }
         return;
     }
 
-    linko::CallEvent event;
+    herald::CallEvent event;
     event.callId = callId;
-    if (envelope.type == linko::kTypeCallAccept) {
-        event.kind = linko::CallEvent::RemoteAccept;
-    } else if (envelope.type == linko::kTypeCallReject) {
-        event.kind = linko::CallEvent::RemoteReject;
-    } else if (envelope.type == linko::kTypeCallBusy) {
-        event.kind = linko::CallEvent::RemoteBusy;
+    if (envelope.type == herald::kTypeCallAccept) {
+        event.kind = herald::CallEvent::RemoteAccept;
+    } else if (envelope.type == herald::kTypeCallReject) {
+        event.kind = herald::CallEvent::RemoteReject;
+    } else if (envelope.type == herald::kTypeCallBusy) {
+        event.kind = herald::CallEvent::RemoteBusy;
     } else if (fromCaller) {
-        event.kind = linko::CallEvent::LocalCancel;
+        event.kind = herald::CallEvent::LocalCancel;
     } else {
-        event.kind = linko::CallEvent::RemoteCancel;
+        event.kind = herald::CallEvent::RemoteCancel;
     }
-    const auto transition = linko::applyEvent(call.state, event);
+    const auto transition = herald::applyEvent(call.state, event);
     if (transition.effects.empty() && transition.next == call.state) {
         return; // duplicate or late: the machine ignored it, so we do too
     }
     call.state = transition.next;
     runTimerEffects(call, transition.effects);
     relay(peerOf(call, fromUser), wire);
-    if (call.state.kind == linko::CallStateKind::Ended) {
+    if (call.state.kind == herald::CallStateKind::Ended) {
         call.ring.reset();
         call.connect.reset();
         static_cast<void>(calls_.erase(entry));
@@ -215,9 +215,9 @@ void CallRegistry::handleLifecycle(const std::string &fromUser,
 // 100 MiB cap, chunkCount = 6400 (16 KiB chunks), far below the uint32
 // chunk counter.
 auto CallRegistry::handleOfferCap(const std::string &fromUser,
-                                  const linko::Envelope &envelope) -> bool {
-    std::vector<linko::ValidationError> errors;
-    const auto offer = linko::FileOffer::fromBody(envelope.body, errors);
+                                  const herald::Envelope &envelope) -> bool {
+    std::vector<herald::ValidationError> errors;
+    const auto offer = herald::FileOffer::fromBody(envelope.body, errors);
     if (!offer.has_value()) {
         return false; // malformed body: dropped (see the header comment)
     }
@@ -227,14 +227,14 @@ auto CallRegistry::handleOfferCap(const std::string &fromUser,
     }
     sendEnvelope(
         fromUser,
-        makeEnvelope(linko::kTypeSessionError,
-                     linko::SessionError{"file_too_large", ""}.toBody(),
+        makeEnvelope(herald::kTypeSessionError,
+                     herald::SessionError{"file_too_large", ""}.toBody(),
                      nowMs_()));
     return true;
 }
 
 void CallRegistry::handlePassThrough(const std::string &fromUser,
-                                     const linko::Envelope &envelope,
+                                     const herald::Envelope &envelope,
                                      const std::string &wire) {
     if (!envelope.body.is_object()) {
         return;
@@ -253,17 +253,18 @@ void CallRegistry::handlePassThrough(const std::string &fromUser,
 }
 
 void CallRegistry::runTimerEffects(Call &call,
-                                   const std::vector<linko::Effect> &effects) {
+                                   const std::vector<herald::Effect> &effects) {
     for (const auto &effect : effects) {
-        if (effect.kind == linko::Effect::StartTimer) {
+        if (effect.kind == herald::Effect::StartTimer) {
             armTimer(call.state.callId, call,
-                     effect.timeoutMs == linko::kRingTimeoutMs ? Which::Ring
-                                                               : Which::Connect,
+                     effect.timeoutMs == herald::kRingTimeoutMs
+                         ? Which::Ring
+                         : Which::Connect,
                      effect.timeoutMs);
-        } else if (effect.kind == linko::Effect::CancelTimer) {
-            if (effect.timeoutMs == linko::kRingTimeoutMs) {
+        } else if (effect.kind == herald::Effect::CancelTimer) {
+            if (effect.timeoutMs == herald::kRingTimeoutMs) {
                 call.ring.reset();
-            } else if (effect.timeoutMs == linko::kConnectTimeoutMs) {
+            } else if (effect.timeoutMs == herald::kConnectTimeoutMs) {
                 call.connect.reset();
             }
         }
@@ -272,7 +273,7 @@ void CallRegistry::runTimerEffects(Call &call,
 
 void CallRegistry::armTimer(const std::string &callId, Call &call, Which which,
                             int timeoutMs) {
-    if (timeoutMs == linko::kReconnectTimeoutMs) {
+    if (timeoutMs == herald::kReconnectTimeoutMs) {
         return; // the reconnect budget is client-side only
     }
     auto &timer = which == Which::Ring ? call.ring : call.connect;
@@ -320,19 +321,20 @@ void CallRegistry::onTimerTick(const std::string &callId, Which which) {
         return;
     }
     timer.reset();
-    linko::CallEvent event;
-    event.kind = which == Which::Ring ? linko::CallEvent::TimerRingExpired
-                                      : linko::CallEvent::TimerConnectExpired;
+    herald::CallEvent event;
+    event.kind = which == Which::Ring ? herald::CallEvent::TimerRingExpired
+                                      : herald::CallEvent::TimerConnectExpired;
     event.callId = callId;
-    const auto transition = linko::applyEvent(call.state, event);
+    const auto transition = herald::applyEvent(call.state, event);
     call.state = transition.next;
     if (which == Which::Ring) {
         // The callee's own machine reports Missed without messaging anyone,
         // so the registry itself tells the callee the call is over.
-        sendEnvelope(call.callee,
-                     makeEnvelope(linko::kTypeCallCancel,
-                                  linko::CallEnd{callId, std::nullopt}.toBody(),
-                                  nowMs_()));
+        sendEnvelope(
+            call.callee,
+            makeEnvelope(herald::kTypeCallCancel,
+                         herald::CallEnd{callId, std::nullopt}.toBody(),
+                         nowMs_()));
         static_cast<void>(calls_.erase(entry));
     }
     // Connect expiry: the entry survives as a relay-only route (see the
@@ -346,7 +348,7 @@ void CallRegistry::relay(const std::string &peer, const std::string &wire) {
 }
 
 void CallRegistry::sendEnvelope(const std::string &user,
-                                const linko::Envelope &envelope) {
+                                const herald::Envelope &envelope) {
     static_cast<void>(hub_.send(user, toWire(envelope)));
 }
 
@@ -355,8 +357,8 @@ auto CallRegistry::isBusy(const std::string &user) const -> bool {
         calls_.begin(), calls_.end(), [&user](const auto &entryItem) -> bool {
             const auto &call = entryItem.second;
             return (call.caller == user || call.callee == user) &&
-                   call.state.kind != linko::CallStateKind::Idle &&
-                   call.state.kind != linko::CallStateKind::Ended;
+                   call.state.kind != herald::CallStateKind::Idle &&
+                   call.state.kind != herald::CallStateKind::Ended;
         });
 }
 

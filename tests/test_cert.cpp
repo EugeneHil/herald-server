@@ -1,5 +1,5 @@
 // cert generate (Plan 3 Task 10): the CLI command writes an owner-only key
-// and a world-readable self-signed P-256 certificate (CN=linko, 3650 days),
+// and a world-readable self-signed P-256 certificate (CN=herald, 3650 days),
 // and the SPKI pin it prints is the pin of the written certificate. POSIX
 // mode assertions are compiled out on Windows, where the owner-only
 // guarantee comes from the key's DACL instead.
@@ -41,7 +41,7 @@ constexpr std::size_t kCommonNameBufferBytes = 64;
 // (executable, arguments...).
 auto runCli(const std::vector<std::string> &arguments) -> int {
     std::vector<char *> argv;
-    argv.push_back(const_cast<char *>("linko-server"));
+    argv.push_back(const_cast<char *>("herald-server"));
     for (const auto &argument : arguments) {
         argv.push_back(const_cast<char *>(argument.c_str()));
     }
@@ -51,7 +51,8 @@ auto runCli(const std::vector<std::string> &arguments) -> int {
 // A fresh output directory per test: temp dirs persist across runs, so a
 // leftover pair from an earlier run must not satisfy this run's assertions.
 auto certOutDir(const std::string &name) -> std::string {
-    const auto dir = fs::path(::testing::TempDir()) / ("linko-certgen-" + name);
+    const auto dir =
+        fs::path(::testing::TempDir()) / ("herald-certgen-" + name);
     std::error_code ignored;
     fs::remove_all(dir, ignored);
     return dir.string();
@@ -116,7 +117,7 @@ TEST(Cert, IsSelfSignedP256) {
               0);
     EXPECT_EQ(X509_self_signed(certificate.get(), 1), 1);
 
-    // ECDSA P-256, CN=linko, 3650-day validity.
+    // ECDSA P-256, CN=herald, 3650-day validity.
     const EVP_PKEY *publicKey = X509_get0_pubkey(certificate.get());
     ASSERT_NE(publicKey, nullptr);
     EXPECT_EQ(EVP_PKEY_get_base_id(publicKey), EVP_PKEY_EC);
@@ -126,7 +127,7 @@ TEST(Cert, IsSelfSignedP256) {
                   X509_get_subject_name(certificate.get()), NID_commonName,
                   commonName.data(), static_cast<int>(commonName.size())),
               0);
-    EXPECT_STREQ(commonName.data(), "linko");
+    EXPECT_STREQ(commonName.data(), "herald");
     int days = 0;
     int seconds = 0;
     ASSERT_EQ(ASN1_TIME_diff(&days, &seconds,

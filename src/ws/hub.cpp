@@ -3,13 +3,13 @@
 
 #include <utility>
 
-#include "linko/messages.hpp"
+#include "herald/messages.hpp"
 #include "server/wire.hpp"
 #include "server/ws_session.hpp"
 
 namespace server {
 
-namespace linko_ = linko; // alias for readability below
+namespace herald_ = herald; // alias for readability below
 
 Hub::Hub(Clock nowMs) : nowMs_(std::move(nowMs)) {}
 
@@ -85,8 +85,8 @@ auto Hub::onlineUsers() const -> std::vector<std::string> {
 
 void Hub::broadcastPresence(const std::string &user, bool online) {
     const auto envelope =
-        makeEnvelope(linko_::kTypePresenceChanged,
-                     linko_::PresenceChanged{user, online}.toBody(), nowMs_());
+        makeEnvelope(herald_::kTypePresenceChanged,
+                     herald_::PresenceChanged{user, online}.toBody(), nowMs_());
     const auto wire = toWire(envelope);
     std::vector<WsSession *> sessions;
     {

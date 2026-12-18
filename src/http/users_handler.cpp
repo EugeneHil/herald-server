@@ -10,7 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "linko/sha256.hpp"
+#include "herald/sha256.hpp"
 
 namespace server {
 
@@ -56,8 +56,8 @@ auto authenticateBearer(Store &store, const HttpRequest &request)
         return std::nullopt;
     }
     const auto token = request.authorization.substr(kBearerPrefix.size());
-    const auto tokenHash =
-        linko::sha256Hex(std::vector<std::uint8_t>(token.begin(), token.end()));
+    const auto tokenHash = herald::sha256Hex(
+        std::vector<std::uint8_t>(token.begin(), token.end()));
     return store.deviceByTokenHash(tokenHash);
 }
 

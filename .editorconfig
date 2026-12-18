@@ -1,5 +1,5 @@
-# linko-server editor defaults (https://editorconfig.org), shared with the
-# other linko repositories.
+# herald-server editor defaults (https://editorconfig.org), shared with the
+# other herald repositories.
 root = true
 
 [*]

@@ -17,7 +17,7 @@
 #include <boost/beast/ssl.hpp>
 #include <nlohmann/json.hpp>
 
-#include "linko/sha256.hpp"
+#include "herald/sha256.hpp"
 #include "server/http.hpp"
 #include "server/log.hpp"
 #include "server/throttle.hpp"
@@ -54,7 +54,7 @@ class FakeClock {
 // break the connection).
 auto freshDbPath(const std::string &name) -> std::string {
     const auto dbPath =
-        std::string(::testing::TempDir()) + "linko-http-" + name + ".db";
+        std::string(::testing::TempDir()) + "herald-http-" + name + ".db";
     for (const auto *const suffix : {"", "-wal", "-shm"}) {
         std::error_code ignored;
         std::filesystem::remove(dbPath + suffix, ignored);
@@ -184,8 +184,8 @@ TEST(Http, RegisterRoundtripAndDeviceCanAuthenticate) {
 
     // The returned token authenticates: its SHA-256 hash resolves a device.
     const auto token = parsed.value("token", "");
-    const auto tokenHash =
-        linko::sha256Hex(std::vector<std::uint8_t>(token.begin(), token.end()));
+    const auto tokenHash = herald::sha256Hex(
+        std::vector<std::uint8_t>(token.begin(), token.end()));
     const auto device = fixture.store().deviceByTokenHash(tokenHash);
     if (!device.has_value()) {
         FAIL() << "the returned token must authenticate";

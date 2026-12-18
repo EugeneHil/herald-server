@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include "linko/messages.hpp"
+#include "herald/messages.hpp"
 
 struct sqlite3;
 
@@ -141,18 +141,18 @@ class Store {
     // sends, design spec 4.5 - the caller fetches the original with
     // messageById and replays it); nullopt also signals an internal SQL
     // failure.
-    [[nodiscard]] auto storeMessage(linko::MessageRecord record)
-        -> std::optional<linko::MessageRecord>;
+    [[nodiscard]] auto storeMessage(herald::MessageRecord record)
+        -> std::optional<herald::MessageRecord>;
 
     // The stored message with this id; nullopt when unknown.
     [[nodiscard]] auto messageById(const std::string &msgId) const
-        -> std::optional<linko::MessageRecord>;
+        -> std::optional<herald::MessageRecord>;
 
     // All messages of the conversation with seq > afterSeq, in seq order
     // (both directions - the conversation key covers the pair).
     [[nodiscard]] auto messagesAfter(const std::string &conversation,
                                      std::int64_t afterSeq) const
-        -> std::vector<linko::MessageRecord>;
+        -> std::vector<herald::MessageRecord>;
 
     // Conversation keys (see server::conversationKey) with a message sent
     // by or to `user`; no order guaranteed.

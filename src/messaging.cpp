@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-#include "linko/messages.hpp"
+#include "herald/messages.hpp"
 #include "server/wire.hpp"
 
 namespace server {
@@ -38,21 +38,21 @@ Messaging::Messaging(Store &store, Hub &hub, Clock nowMs)
     : store_(store), hub_(hub), nowMs_(std::move(nowMs)) {}
 
 void Messaging::onEnvelope(const std::string &fromUser,
-                           const linko::Envelope &envelope,
+                           const herald::Envelope &envelope,
                            std::int64_t /*deviceId*/) {
-    if (envelope.type == linko::kTypeMsgSend) {
+    if (envelope.type == herald::kTypeMsgSend) {
         handleSend(fromUser, envelope);
         return;
     }
-    if (envelope.type == linko::kTypeMsgAckDelivered) {
+    if (envelope.type == herald::kTypeMsgAckDelivered) {
         handleAck(fromUser, envelope, toWire(envelope), false);
         return;
     }
-    if (envelope.type == linko::kTypeMsgAckRead) {
+    if (envelope.type == herald::kTypeMsgAckRead) {
         handleAck(fromUser, envelope, toWire(envelope), true);
         return;
     }
-    if (envelope.type == linko::kTypeMsgSync) {
+    if (envelope.type == herald::kTypeMsgSync) {
         handleSync(fromUser, envelope);
     }
 }
@@ -78,22 +78,22 @@ void Messaging::onConnect(const std::string &user) {
 }
 
 void Messaging::handleSend(const std::string &fromUser,
-                           const linko::Envelope &envelope) {
-    std::vector<linko::ValidationError> errors;
-    const auto send = linko::MsgSend::fromBody(envelope.body, errors);
+                           const herald::Envelope &envelope) {
+    std::vector<herald::ValidationError> errors;
+    const auto send = herald::MsgSend::fromBody(envelope.body, errors);
     if (!send.has_value()) {
         return; // malformed body: dropped (see the header comment)
     }
     if (!store_.userExists(send->to)) {
         sendEnvelope(
             fromUser,
-            makeEnvelope(linko::kTypeSessionError,
-                         linko::SessionError{"user_not_found", ""}.toBody(),
+            makeEnvelope(herald::kTypeSessionError,
+                         herald::SessionError{"user_not_found", ""}.toBody(),
                          nowMs_()));
         return;
     }
 
-    linko::MessageRecord record;
+    herald::MessageRecord record;
     record.id = send->id;
     record.from = fromUser;
     record.to = send->to;
@@ -107,8 +107,8 @@ void Messaging::handleSend(const std::string &fromUser,
         if (!original.has_value()) {
             return; // internal store failure: nothing to ack
         }
-        sendEnvelope(fromUser, makeEnvelope(linko::kTypeMsgStored,
-                                            linko::MsgStored{
+        sendEnvelope(fromUser, makeEnvelope(herald::kTypeMsgStored,
+                                            herald::MsgStored{
                                                 original->id,
                                                 original->seq,
                                                 original->ts,
@@ -120,8 +120,8 @@ void Messaging::handleSend(const std::string &fromUser,
     sendEnvelope(
         fromUser,
         makeEnvelope(
-            linko::kTypeMsgStored,
-            linko::MsgStored{stored->id, stored->seq, stored->ts}.toBody(),
+            herald::kTypeMsgStored,
+            herald::MsgStored{stored->id, stored->seq, stored->ts}.toBody(),
             nowMs_()));
     // Online peer only; offline delivery happens on connect (receipts).
     if (hub_.isOnline(stored->to)) {
@@ -132,10 +132,10 @@ void Messaging::handleSend(const std::string &fromUser,
 }
 
 void Messaging::handleAck(const std::string &fromUser,
-                          const linko::Envelope &envelope,
+                          const herald::Envelope &envelope,
                           const std::string &wire, bool read) {
-    std::vector<linko::ValidationError> errors;
-    const auto ack = linko::MsgAck::fromBody(envelope.body, errors);
+    std::vector<herald::ValidationError> errors;
+    const auto ack = herald::MsgAck::fromBody(envelope.body, errors);
     if (!ack.has_value()) {
         return;
     }
@@ -159,9 +159,9 @@ void Messaging::handleAck(const std::string &fromUser,
 }
 
 void Messaging::handleSync(const std::string &fromUser,
-                           const linko::Envelope &envelope) {
-    std::vector<linko::ValidationError> errors;
-    const auto sync = linko::MsgSync::fromBody(envelope.body, errors);
+                           const herald::Envelope &envelope) {
+    std::vector<herald::ValidationError> errors;
+    const auto sync = herald::MsgSync::fromBody(envelope.body, errors);
     if (!sync.has_value()) {
         return;
     }
@@ -179,16 +179,16 @@ void Messaging::handleSync(const std::string &fromUser,
 
 void Messaging::deliverMessages(
     const std::string &toUser,
-    const std::vector<linko::MessageRecord> &messages) {
+    const std::vector<herald::MessageRecord> &messages) {
     for (const auto &message : messages) {
-        sendEnvelope(toUser, makeEnvelope(linko::kTypeMsgDeliver,
-                                          linko::MsgDeliver{message}.toBody(),
+        sendEnvelope(toUser, makeEnvelope(herald::kTypeMsgDeliver,
+                                          herald::MsgDeliver{message}.toBody(),
                                           nowMs_()));
     }
 }
 
 void Messaging::sendEnvelope(const std::string &user,
-                             const linko::Envelope &envelope) {
+                             const herald::Envelope &envelope) {
     static_cast<void>(hub_.send(user, toWire(envelope)));
 }
 

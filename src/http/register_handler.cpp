@@ -10,7 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "linko/sha256.hpp"
+#include "herald/sha256.hpp"
 #include "server/crypto.hpp"
 
 namespace server {
@@ -68,8 +68,8 @@ auto handleRegister(Store &store, Throttle &throttle,
     }
 
     const auto token = randomHex(kTokenBytes);
-    const auto tokenHash =
-        linko::sha256Hex(std::vector<std::uint8_t>(token.begin(), token.end()));
+    const auto tokenHash = herald::sha256Hex(
+        std::vector<std::uint8_t>(token.begin(), token.end()));
     const auto result = store.registerDevice(
         username, tokenHash,
         std::chrono::duration_cast<std::chrono::milliseconds>(

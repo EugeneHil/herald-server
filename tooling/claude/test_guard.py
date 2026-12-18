@@ -83,12 +83,12 @@ class GuardTests(unittest.TestCase):
             self.assertIsNotNone(decide(E("Read", file_path=p), "feature/x"), p)
         blocked(self, "cat AuthKey_ABC123.p8")
 
-    def test_message_names_linko_guard(self):
+    def test_message_names_herald_guard(self):
         event = json.dumps(E("Read", file_path="/r/.env"))
         err = io.StringIO()
         with mock.patch("sys.stdin", io.StringIO(event)), mock.patch("sys.stderr", err):
             self.assertEqual(main(), 2)
-        self.assertTrue(err.getvalue().startswith("Blocked by linko guard:"), err.getvalue())
+        self.assertTrue(err.getvalue().startswith("Blocked by herald guard:"), err.getvalue())
 
 
 def blocked(case, command, branch="feature/x", **kw):
@@ -142,7 +142,7 @@ class SecretReadBypassTests(unittest.TestCase):
 
 class GitBypassTests(unittest.TestCase):
     def test_blocks_dash_C_push_to_protected(self):
-        blocked(self, "git -C ../linko-apple push origin main")
+        blocked(self, "git -C ../herald-apple push origin main")
 
     def test_blocks_dash_c_option_commit_on_protected(self):
         blocked(self, "git -c user.name=x commit -m x", "develop")
@@ -184,13 +184,13 @@ class GitBypassTests(unittest.TestCase):
         allowed(self, "git push -n origin feature/LNK-1-x", "feature/LNK-1-x")
 
     def test_cd_into_other_repo_uses_that_repos_branch(self):
-        event = {"tool_name": "Bash", "tool_input": {"command": "cd ../linko-apple && git commit -m x"}, "cwd": "/r/linko-core"}
-        lookup = lambda d: "develop" if d == "/r/linko-apple" else "feature/x"
+        event = {"tool_name": "Bash", "tool_input": {"command": "cd ../herald-apple && git commit -m x"}, "cwd": "/r/herald-core"}
+        lookup = lambda d: "develop" if d == "/r/herald-apple" else "feature/x"
         self.assertIsNotNone(decide(event, "feature/x", branch_lookup=lookup))
 
     def test_dash_C_uses_target_repos_branch(self):
-        event = {"tool_name": "Bash", "tool_input": {"command": "git -C ../linko-apple commit -m x"}, "cwd": "/r/linko-core"}
-        lookup = lambda d: "develop" if d == "/r/linko-apple" else "feature/x"
+        event = {"tool_name": "Bash", "tool_input": {"command": "git -C ../herald-apple commit -m x"}, "cwd": "/r/herald-core"}
+        lookup = lambda d: "develop" if d == "/r/herald-apple" else "feature/x"
         self.assertIsNotNone(decide(event, "feature/x", branch_lookup=lookup))
 
     def test_checkout_protected_then_commit(self):

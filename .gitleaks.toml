@@ -1,4 +1,4 @@
-title = "linko gitleaks config"
+title = "herald gitleaks config"
 
 [extend]
 useDefault = true

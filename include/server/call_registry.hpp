@@ -54,8 +54,8 @@
 
 #include <boost/asio.hpp>
 
-#include "linko/call_state_machine.hpp"
-#include "linko/envelope.hpp"
+#include "herald/call_state_machine.hpp"
+#include "herald/envelope.hpp"
 #include "server/config.hpp"
 #include "server/hub.hpp"
 #include "server/ws_session.hpp"
@@ -76,7 +76,7 @@ class CallRegistry final : public ProtocolSink {
     auto operator=(const CallRegistry &) -> CallRegistry & = delete;
 
     void onEnvelope(const std::string &fromUser,
-                    const linko::Envelope &envelope,
+                    const herald::Envelope &envelope,
                     std::int64_t deviceId) override;
     void onSocketDrop(const std::string &user) override;
 
@@ -84,7 +84,7 @@ class CallRegistry final : public ProtocolSink {
     // One tracked call: the caller-perspective machine, the two usernames
     // and the poll timers for the ring and connect budgets.
     struct Call {
-        linko::CallState state;
+        herald::CallState state;
         std::string caller;
         std::string callee;
         std::optional<asio::steady_timer> ring;
@@ -96,24 +96,27 @@ class CallRegistry final : public ProtocolSink {
     enum class Which : std::uint8_t { Ring, Connect };
 
     void handleInvite(const std::string &fromUser,
-                      const linko::Envelope &envelope, const std::string &wire);
+                      const herald::Envelope &envelope,
+                      const std::string &wire);
     void handleLifecycle(const std::string &fromUser,
-                         const linko::Envelope &envelope,
+                         const herald::Envelope &envelope,
                          const std::string &wire);
     // The file.offer size cap: true when the offer exceeded the limit and
     // the sender was answered with session.error{file_too_large} (nothing
     // is relayed); false when the offer may pass through.
     [[nodiscard]] auto handleOfferCap(const std::string &fromUser,
-                                      const linko::Envelope &envelope) -> bool;
+                                      const herald::Envelope &envelope) -> bool;
     void handlePassThrough(const std::string &fromUser,
-                           const linko::Envelope &envelope,
+                           const herald::Envelope &envelope,
                            const std::string &wire);
-    void runTimerEffects(Call &call, const std::vector<linko::Effect> &effects);
+    void runTimerEffects(Call &call,
+                         const std::vector<herald::Effect> &effects);
     void armTimer(const std::string &callId, Call &call, Which which,
                   int timeoutMs);
     void onTimerTick(const std::string &callId, Which which);
     void relay(const std::string &peer, const std::string &wire);
-    void sendEnvelope(const std::string &user, const linko::Envelope &envelope);
+    void sendEnvelope(const std::string &user,
+                      const herald::Envelope &envelope);
     [[nodiscard]] auto isBusy(const std::string &user) const -> bool;
     [[nodiscard]] static auto peerOf(const Call &call, const std::string &user)
         -> std::string;

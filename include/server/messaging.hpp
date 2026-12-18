@@ -33,7 +33,7 @@
 #include <functional>
 #include <string>
 
-#include "linko/envelope.hpp"
+#include "herald/envelope.hpp"
 #include "server/hub.hpp"
 #include "server/store.hpp"
 #include "server/ws_session.hpp"
@@ -53,7 +53,7 @@ class Messaging final : public ProtocolSink {
     auto operator=(const Messaging &) -> Messaging & = delete;
 
     void onEnvelope(const std::string &fromUser,
-                    const linko::Envelope &envelope,
+                    const herald::Envelope &envelope,
                     std::int64_t deviceId) override;
     // Nothing to clean up: messages are store-backed, the backlog is keyed
     // on receipts, not on live sessions.
@@ -65,14 +65,16 @@ class Messaging final : public ProtocolSink {
 
   private:
     void handleSend(const std::string &fromUser,
-                    const linko::Envelope &envelope);
-    void handleAck(const std::string &fromUser, const linko::Envelope &envelope,
-                   const std::string &wire, bool read);
+                    const herald::Envelope &envelope);
+    void handleAck(const std::string &fromUser,
+                   const herald::Envelope &envelope, const std::string &wire,
+                   bool read);
     void handleSync(const std::string &fromUser,
-                    const linko::Envelope &envelope);
+                    const herald::Envelope &envelope);
     void deliverMessages(const std::string &toUser,
-                         const std::vector<linko::MessageRecord> &messages);
-    void sendEnvelope(const std::string &user, const linko::Envelope &envelope);
+                         const std::vector<herald::MessageRecord> &messages);
+    void sendEnvelope(const std::string &user,
+                      const herald::Envelope &envelope);
 
     Store &store_;
     Hub &hub_;
