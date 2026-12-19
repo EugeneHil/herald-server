@@ -1,6 +1,19 @@
-# herald-server
+<p align="center">
+  <img src="docs/design/herald-icon.png" width="120" alt="Herald icon"/>
+</p>
 
-Signaling and messaging server of **Herald**, a private 1:1 messenger with audio/video calls and file transfer. C++17; runs on a Windows VPS (product) and macOS (development). Uses [herald-core](https://github.com/EugeneHil/herald-core) as a submodule pinned to a tag for the protocol, the call state machine and hashing.
+<h1 align="center">herald-server</h1>
+
+<p align="center">Signaling and messaging server of <strong>Herald</strong> — private communication in the Guardian ecosystem</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/server-C%2B%2B%2017-00599C?logo=cplusplus&logoColor=white" alt="C++17 server"/>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-black" alt="Windows and macOS"/>
+</p>
+
+---
+
+Signaling and messaging server of **Herald**, the private communication application in the [Guardian](https://github.com/EugeneHil/guardian-macos) ecosystem. It supports 1:1 messaging, audio/video calls and file transfer. C++17; runs on a Windows VPS (product) and macOS (development). Uses [herald-core](https://github.com/EugeneHil/herald-core) as a submodule pinned to a tag for the protocol, the call state machine and hashing.
 
 Design: `docs/superpowers/specs/2026-10-25-herald-design.md` in the [herald-apple](https://github.com/EugeneHil/herald-apple) repository. Deployment runbook: [docs/deploy.md](docs/deploy.md).
 
