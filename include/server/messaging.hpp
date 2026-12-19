@@ -16,6 +16,15 @@
 //   key's other member, so the sender of the original messages learns the
 //   receipts. Bodies that name anything but the sender's own two-part
 //   conversation key are dropped whole;
+// - receipts are budgeted per session, separately from the shared
+//   limits.envelopesPerMinute window (default 600): the session grants one
+//   receipt per msg.deliver it was sent and spends one per msg.ack-* it
+//   receives, so a post-offline replay - one receipt per delivered
+//   message, which is what the real client sends (duplicates are never
+//   re-acked, sends are idempotent by id) - is never rate-limited no
+//   matter how large the backlog, while receipt spam without deliveries
+//   is closed 4002. Every other envelope (pings, msg.sync, msg.send,
+//   call.*/file.*) still burns the shared window;
 // - msg.sync{conversation, afterSeq} replays one msg.deliver per stored
 //   message after afterSeq, in seq order; the conversation is the canonical
 //   key, and a key the sender is not part of replays nothing;
