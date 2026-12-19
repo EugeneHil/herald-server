@@ -86,20 +86,23 @@ auto freshStormDbPath(const std::string &name) -> std::string {
 
 // Bounds every blocking read on `socket`: without a receive timeout, a
 // server that stops answering would hang the test instead of failing it.
-// The option takes a timeval on POSIX and a millisecond count on Windows.
+// The option takes a timeval on POSIX and a millisecond count (a DWORD,
+// which is an unsigned long) on Windows.
 auto boundReceives(tcp::socket &socket) -> void {
 #ifdef _WIN32
-    const auto timeout = static_cast<DWORD>(
+    const auto timeout = static_cast<unsigned long>(
         std::chrono::duration_cast<std::chrono::milliseconds>(kReceiveTimeout)
             .count());
-    static_cast<void>(::setsockopt(
-        socket.native_handle(), SOL_SOCKET, SO_RCVTIMEO,
-        reinterpret_cast<const char *>(&timeout), sizeof(timeout)));
+    static_cast<void>(::setsockopt(socket.native_handle(), SOL_SOCKET,
+                                   SO_RCVTIMEO,
+                                   reinterpret_cast<const char *>(&timeout),
+                                   static_cast<int>(sizeof(timeout))));
 #else
     timeval timeout{};
     timeout.tv_sec = static_cast<time_t>(kReceiveTimeout.count());
     static_cast<void>(::setsockopt(socket.native_handle(), SOL_SOCKET,
-                                   SO_RCVTIMEO, &timeout, sizeof(timeout)));
+                                   SO_RCVTIMEO, &timeout,
+                                   static_cast<int>(sizeof(timeout))));
 #endif
 }
 
