@@ -1,6 +1,7 @@
 // Store: migrations, invites, devices, receipt-free user/device registry
 // (Plan 3 Task 2). Every test uses GoogleTest's TempDir for its database so
 // runs never collide, and a fixed, injectable clock/code generator.
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -37,11 +38,19 @@ void removeDb(const std::string &path) {
 class FakeClock {
   public:
     explicit FakeClock(std::int64_t startMs) : nowMs_(startMs) {}
-    [[nodiscard]] auto tick() const -> std::int64_t { return nowMs_; }
-    void advance(std::int64_t deltaMs) { nowMs_ += deltaMs; }
+    // Atomic: the io thread ticks while the test thread advances, so the
+    // harness adds no data race of its own.
+    [[nodiscard]] auto tick() const -> std::int64_t {
+        return nowMs_.load(std::memory_order_relaxed);
+    }
+    void advance(std::int64_t deltaMs) {
+        nowMs_.store(nowMs_.load(std::memory_order_relaxed) + deltaMs,
+                     std::memory_order_relaxed);
+    }
 
   private:
-    std::int64_t nowMs_;
+    // Atomic: the io thread ticks while the test thread advances.
+    std::atomic<std::int64_t> nowMs_;
 };
 
 struct Fixture {

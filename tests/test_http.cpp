@@ -2,6 +2,7 @@
 // 127.0.0.1 with an ephemeral port and an ephemeral certificate; the client
 // is a sync Beast HTTPS request helper in this file. The store/throttle
 // clock is injectable, so no test sleeps.
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -42,11 +43,19 @@ constexpr std::size_t kPlainReadBufferBytes = 512;
 // A fixed clock moved explicitly by the test.
 class FakeClock {
   public:
-    [[nodiscard]] auto tick() const -> std::int64_t { return nowMs_; }
-    void advance(std::int64_t deltaMs) { nowMs_ += deltaMs; }
+    // Atomic: the io thread ticks while the test thread advances, so the
+    // harness adds no data race of its own.
+    [[nodiscard]] auto tick() const -> std::int64_t {
+        return nowMs_.load(std::memory_order_relaxed);
+    }
+    void advance(std::int64_t deltaMs) {
+        nowMs_.store(nowMs_.load(std::memory_order_relaxed) + deltaMs,
+                     std::memory_order_relaxed);
+    }
 
   private:
-    std::int64_t nowMs_ = kBaseMs;
+    // Atomic: the io thread ticks while the test thread advances.
+    std::atomic<std::int64_t> nowMs_{kBaseMs};
 };
 
 // The database path for a test, with any previous files removed first (the

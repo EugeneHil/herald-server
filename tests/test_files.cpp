@@ -3,6 +3,7 @@
 // an ephemeral certificate (sync Beast client helpers in this file); the
 // store, the cleanup and the file.offer cap are driven directly. The
 // injected clock drives the TTL semantics, so no test sleeps.
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -113,11 +114,19 @@ auto freshDataDir(const std::string &name) -> std::string {
 // Fixed clock moved explicitly by the test.
 class FakeClock {
   public:
-    [[nodiscard]] auto tick() const -> std::int64_t { return nowMs_; }
-    void advance(std::int64_t deltaMs) { nowMs_ += deltaMs; }
+    // Atomic: the io thread ticks while the test thread advances, so the
+    // harness adds no data race of its own.
+    [[nodiscard]] auto tick() const -> std::int64_t {
+        return nowMs_.load(std::memory_order_relaxed);
+    }
+    void advance(std::int64_t deltaMs) {
+        nowMs_.store(nowMs_.load(std::memory_order_relaxed) + deltaMs,
+                     std::memory_order_relaxed);
+    }
 
   private:
-    std::int64_t nowMs_ = kBaseMs;
+    // Atomic: the io thread ticks while the test thread advances.
+    std::atomic<std::int64_t> nowMs_{kBaseMs};
 };
 
 // Registers a user through the store directly (the token is its only
