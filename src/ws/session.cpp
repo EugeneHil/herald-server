@@ -251,6 +251,10 @@ void WsSession::close(unsigned short code) {
         }
         closing_ = true;
         pendingCloseCode_ = code;
+        // The handshake deadline starts when the close is committed: the
+        // idle timer keeps polling while closing_ and tears the session
+        // down when the peer never answers (kWsCloseHandshakeTimeoutMs).
+        closeDeadlineMs_ = nowMs_() + kWsCloseHandshakeTimeoutMs;
         startClose = !writing_;
     }
     if (startClose) {
@@ -296,7 +300,31 @@ void WsSession::armIdleTimer() {
 }
 
 void WsSession::checkIdle() {
-    if (dropping_ || closing_) {
+    if (dropping_) {
+        return;
+    }
+    if (closing_) {
+        // A close handshake in flight: unlike before, the session keeps
+        // polling. A peer that never answers the close frame used to hold
+        // the hub's live-socket slot (and the connection) until the socket
+        // itself died - async_close waits for the peer's close frame
+        // indefinitely. The deadline is the injected clock's
+        // kWsCloseHandshakeTimeoutMs, clearly shorter than the idle
+        // timeout, so the ending is forced here instead.
+        if (nowMs_() >= closeDeadlineMs_) {
+            closeEnd_ = "close_deadline";
+            // Closing the lowest layer aborts the pending async_close; its
+            // completion handler then only releases the session (drop()
+            // is idempotent and already classified).
+            boost::system::error_code ignored;
+            // The lint matches the POSIX ::close by name; this asio close
+            // returns nothing.
+            // NOLINTNEXTLINE(bugprone-unused-return-value)
+            stream_.next_layer().lowest_layer().close(ignored);
+            drop();
+            return;
+        }
+        armIdleTimer();
         return;
     }
     const std::int64_t idleDeadline =

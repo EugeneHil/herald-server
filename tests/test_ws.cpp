@@ -44,6 +44,29 @@ constexpr std::int64_t kIdleAdvanceMs = 5 * kSecondMs;
 constexpr std::size_t kOversizeExtraBytes = 1024;
 constexpr int kDropPollLimit = 50;
 constexpr auto kDropPollQuantum = std::chrono::milliseconds(10);
+// Bounds every blocking WsClient read: without it, a server that stops
+// answering (the regression this guards against) would hang the test.
+constexpr auto kReceiveTimeout = std::chrono::seconds(5);
+
+// The option takes a timeval on POSIX and a millisecond count (a DWORD,
+// which is an unsigned long) on Windows.
+auto boundReceives(tcp::socket &socket) -> void {
+#ifdef _WIN32
+    const auto timeout = static_cast<unsigned long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(kReceiveTimeout)
+            .count());
+    static_cast<void>(::setsockopt(socket.native_handle(), SOL_SOCKET,
+                                   SO_RCVTIMEO,
+                                   reinterpret_cast<const char *>(&timeout),
+                                   static_cast<int>(sizeof(timeout))));
+#else
+    timeval timeout{};
+    timeout.tv_sec = static_cast<time_t>(kReceiveTimeout.count());
+    static_cast<void>(::setsockopt(socket.native_handle(), SOL_SOCKET,
+                                   SO_RCVTIMEO, &timeout,
+                                   static_cast<int>(sizeof(timeout))));
+#endif
+}
 
 // The database path for a test, with any previous files removed first (the
 // fixture's Store must open a fresh file; deleting it after opening would
@@ -81,6 +104,7 @@ class WsClient {
         const auto endpoints =
             resolver.resolve("127.0.0.1", std::to_string(port));
         asio::connect(stream_->next_layer().next_layer(), endpoints);
+        boundReceives(stream_->next_layer().next_layer());
         // The TLS handshake is explicit even under the websocket stream.
         stream_->next_layer().handshake(ssl::stream_base::client);
         // Beast 1.92 carries extra handshake headers through the decorator
@@ -184,6 +208,9 @@ class WsFixture {
     [[nodiscard]] auto store() const -> server::Store & { return *store_; }
     [[nodiscard]] auto clock() -> FakeClock & { return clock_; }
     [[nodiscard]] auto dropCount() const -> int { return callSink_.drops; }
+    [[nodiscard]] auto online(const std::string &user) const -> bool {
+        return hub_.isOnline(user);
+    }
 
   private:
     class CountingSink final : public server::ProtocolSink {
@@ -573,4 +600,46 @@ TEST(Ws, CloseCodesLoggedOnAbruptDrop) {
         << closed.front();
     EXPECT_NE(closed.front().find("end=dropped"), std::string::npos)
         << closed.front();
+}
+
+// A peer that never answers the server's close frame must not hold the
+// closing session as the user's live socket: the handshake is bounded by
+// kWsCloseHandshakeTimeoutMs on the injected clock, after which the
+// session is dropped (drop() is idempotent) and the socket closed.
+TEST(Ws, CloseHandshakeDeadlineDropsSilentPeer) {
+    // Default limits: the close deadline must fire well before the 300 s
+    // idle timeout could ever contribute.
+    WsFixture fixture("close-deadline");
+    registerDeviceToken(fixture.store(), "anna", "token-anna");
+    WsClient anna("token-anna", fixture.port());
+    static_cast<void>(anna.receive());
+
+    const auto hello = herald::Envelope{
+        herald::kCurrentVersion,
+        std::string(herald::kTypeSessionHello),
+        "h",
+        kBaseMs,
+        herald::SessionHello{"bob", "device"}.toBody(),
+    };
+    anna.sendText(herald::serialize(hello));
+    static_cast<void>(anna.receive()); // the hello_mismatch error
+    // The server's close frame stays unread: this peer never answers it.
+
+    // Before the deadline the session stays registered.
+    EXPECT_TRUE(fixture.online("anna"));
+
+    fixture.clock().advance(kSecondMs + server::kWsCloseHandshakeTimeoutMs);
+
+    // The next idle tick past the deadline drops the session; the idle
+    // quantum bounds the wait.
+    int attempts = 0;
+    while (fixture.dropCount() == 0 && attempts < kDropPollLimit) {
+        std::this_thread::sleep_for(kDropPollQuantum);
+        ++attempts;
+    }
+    EXPECT_GT(fixture.dropCount(), 0);
+    EXPECT_FALSE(fixture.online("anna"));
+    // The socket is closed as well: the ignoring client's bounded read
+    // ends instead of hanging.
+    EXPECT_EQ(anna.receive(), "");
 }
