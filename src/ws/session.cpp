@@ -233,8 +233,16 @@ void WsSession::close(unsigned short code) {
 
 void WsSession::doClose() {
     auto self = shared_from_this();
+    // Every close that starts inside onRead (rate limit, unsupported
+    // version, hello mismatch, an oversized or binary frame) leaves no read
+    // outstanding, so the close handshake is the session's last owner: its
+    // completion is the only place the drop path can still run. Skipping it
+    // destroyed the session while the hub kept it as the user's live
+    // socket, and the next attach locked the write mutex of freed memory.
+    // drop() is idempotent for the sessions whose read or write failed
+    // first.
     stream_.async_close(websocket::close_reason(pendingCloseCode_),
-                        [self](beast::error_code) -> void {});
+                        [self](beast::error_code) -> void { self->drop(); });
 }
 
 void WsSession::armIdleTimer() {
