@@ -107,6 +107,7 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
     void armIdleTimer();
     void checkIdle();
     void drop();
+    void logClosed();
 
     Stream stream_;
     beast::http::request<beast::http::string_body> upgradeRequest_;
@@ -127,6 +128,12 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
     asio::steady_timer idleTimer_;
     std::deque<std::int64_t> rateWindow_;
     std::int64_t lastActivityMs_ = 0;
+    // How the close handshake ended, for the ws_closed log line drop()
+    // writes once: "dropped" until a completed async_close (completed,
+    // or stream_error with the beast message) reclassifies the ending.
+    // Handlers are serialized on the io thread, so plain members suffice.
+    std::string closeEnd_ = "dropped";
+    std::string closeEndMessage_;
 };
 
 } // namespace server

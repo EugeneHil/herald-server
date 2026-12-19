@@ -3,10 +3,13 @@
 
 #include <boost/beast/websocket/ssl.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <utility>
 #include <vector>
 
 #include "herald/messages.hpp"
+#include "server/log.hpp"
 #include "server/wire.hpp"
 
 namespace server {
@@ -21,6 +24,9 @@ namespace {
 constexpr std::int64_t kIdleCheckQuantumMs = 100;
 constexpr std::int64_t kMsPerSecond = 1000;
 constexpr std::int64_t kRateWindowMs = 60 * kMsPerSecond;
+// Close reasons are peer-controlled text: capped and stripped to printable
+// characters so nothing can ride into the log through them.
+constexpr std::size_t kMaxCloseReasonLogChars = 80;
 
 auto errorEnvelope(const std::string &code, const std::string &detail,
                    std::int64_t nowMs) -> std::string {
@@ -28,6 +34,27 @@ auto errorEnvelope(const std::string &code, const std::string &detail,
         makeEnvelope(herald::kTypeSessionError,
                      herald::SessionError{code, detail}.toBody(), nowMs);
     return toWire(envelope);
+}
+
+auto sanitizeCloseReason(std::string reason) -> std::string {
+    reason.resize(std::min(reason.size(), kMaxCloseReasonLogChars));
+    for (auto &byte : reason) {
+        if (byte == '"') {
+            byte = '\'';
+        } else if (byte == '\\') {
+            byte = '/';
+        } else if (std::iscntrl(static_cast<unsigned char>(byte)) != 0) {
+            byte = '?';
+        }
+    }
+    return reason;
+}
+
+// The "code/reason" half of the ws_closed detail; a missing close frame is
+// "-/-".
+auto closeField(unsigned short code, std::string reason) -> std::string {
+    return std::to_string(code) + "/\"" +
+           sanitizeCloseReason(std::move(reason)) + "\"";
 }
 
 } // namespace
@@ -242,7 +269,23 @@ void WsSession::doClose() {
     // drop() is idempotent for the sessions whose read or write failed
     // first.
     stream_.async_close(websocket::close_reason(pendingCloseCode_),
-                        [self](beast::error_code) -> void { self->drop(); });
+                        [self, this](beast::error_code errorCode) -> void {
+                            // beast reports a finished handshake with a
+                            // clean error code and the peer's close frame
+                            // in reason(); anything else is a stream error
+                            // (including the peer going away mid-close).
+                            // Only a live session is reclassified: an
+                            // earlier drop() already wrote the log line.
+                            if (!dropping_) {
+                                if (errorCode) {
+                                    closeEnd_ = "stream_error";
+                                    closeEndMessage_ = errorCode.message();
+                                } else {
+                                    closeEnd_ = "completed";
+                                }
+                            }
+                            self->drop();
+                        });
 }
 
 void WsSession::armIdleTimer() {
@@ -272,10 +315,41 @@ void WsSession::drop() {
         return;
     }
     dropping_ = true;
+    logClosed();
     idleTimer_.cancel();
     hub_.detach(device_, this);
     callSink_.onSocketDrop(device_.user);
     msgSink_.onSocketDrop(device_.user);
+}
+
+// One ws_closed line per session end (spec 6: operational events without
+// secrets): the close code and reason the server sent, the ones received
+// from the peer, and how the handshake ended. The user name identifies the
+// session the way invite_created already does; tokens and invite codes
+// never appear (close reasons are peer-controlled and sanitized for that
+// reason).
+void WsSession::logClosed() {
+    std::string sent = "-/-";
+    {
+        const std::scoped_lock lock(writeMutex_);
+        if (closing_) {
+            // beast sends the code with an empty reason string.
+            sent = closeField(pendingCloseCode_, "");
+        }
+    }
+    std::string recv = "-/-";
+    // reason() carries the peer's close frame once one arrived; its
+    // operator bool tells a close frame apart from "nothing received".
+    const auto &peerReason = stream_.reason();
+    if (peerReason) {
+        recv = closeField(peerReason.code, peerReason.reason.c_str());
+    }
+    std::string detail = "user=" + device_.user + " sent=" + sent +
+                         " recv=" + recv + " end=" + closeEnd_;
+    if (!closeEndMessage_.empty()) {
+        detail += " err=\"" + sanitizeCloseReason(closeEndMessage_) + "\"";
+    }
+    logEvent("ws_closed", detail);
 }
 
 } // namespace server
