@@ -62,6 +62,7 @@ Unknown keys - top level or inside `limits` - are rejected with an error naming 
 - **macOS (development):** `cmake --preset macos && cmake --build --preset macos && ctest --preset macos` - Homebrew `boost`, `openssl@3`, `sqlite3`; keg-only prefixes are hinted by the preset.
 - **Windows (product):** `VCPKG_ROOT` set, then `cmake --preset windows && cmake --build --preset windows && ctest --preset windows` - dependencies resolve from the pinned `vcpkg.json` manifest (boost-beast 1.92.0, OpenSSL 3.6.5, SQLite 3.54.1).
 - **Linux** is a development-only preset (`linux`), not a product platform.
+- **Sanitizers (macOS):** `cmake --preset asan && cmake --build --preset asan && ctest --preset asan` (AddressSanitizer) and the same with the `tsan` preset (ThreadSanitizer) - Debug builds of the server and its suites against the Homebrew dependencies. A lifetime error (use-after-free, use-after-destroy) or a data race fails the offending test with a report naming the access. Apple clang and Homebrew LLVM both work; the test presets symbolize reports through Homebrew LLVM's `llvm-symbolizer` (frames stay unsymbolized when it is not installed).
 - **One command:** `scripts/ci-local.sh [preset]` - build, tests, clang-format, clang-tidy, llvm-cov coverage report (macOS).
 - **Submodule:** `git submodule update --init --recursive` after clone; the pin is a `herald-core` release tag (`v0.1.0`).
 

@@ -38,6 +38,7 @@ herald_add_test(server_turn_users test_turn_users.cpp)
 herald_add_test(server_messaging test_messaging.cpp)
 herald_add_test(server_files test_files.cpp)
 herald_add_test(server_reports test_reports.cpp)
+herald_add_test(server_reconnect_storm test_reconnect_storm.cpp)
 # The crypto and CLI suites include the header-only test_cert helper.
 target_include_directories(server_crypto PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(server_cert PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -49,5 +50,7 @@ target_include_directories(server_turn_users PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 target_include_directories(server_messaging PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(server_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(server_reports PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(server_reconnect_storm PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR})
 # The config suite loads the committed example file by absolute path.
 target_compile_definitions(server_config PRIVATE HERALD_REPO_ROOT="${CMAKE_SOURCE_DIR}")
