@@ -25,6 +25,10 @@ namespace {
 constexpr std::int64_t kIdleCheckQuantumMs = 100;
 constexpr std::int64_t kMsPerSecond = 1000;
 constexpr std::int64_t kRateWindowMs = 60 * kMsPerSecond;
+// Receipts one msg.deliver grants (see send() and admitAckBudget): the
+// client answers a delivered message with msg.ack-delivered and, while the
+// conversation is open on screen, with msg.ack-read too.
+constexpr std::int64_t kReceiptsPerDeliver = 2;
 // Close reasons are peer-controlled text: capped and stripped to printable
 // characters so nothing can ride into the log through them.
 constexpr std::size_t kMaxCloseReasonLogChars = 80;
@@ -141,11 +145,11 @@ void WsSession::handleWire(std::string_view wire) {
     const auto result = herald::parseEnvelope(wire);
     // Per-connection envelope budget (spec 4.5: per-connection message
     // rate limit): every received envelope counts against the shared
-    // window - except msg.ack-* receipts, which spend their own grant
-    // budget (see admitAckBudget) - and an over-budget envelope is told
-    // and closed 4002. The parse runs first because only a parsed
-    // envelope can show the receipt type; unparsed garbage still burns
-    // the shared window.
+    // window - except msg.ack-* receipts, which answer to their own
+    // budget: a grant per delivery, else a window of their own (see
+    // admitAckBudget) - and an over-budget envelope is told and closed
+    // 4002. The parse runs first because only a parsed envelope can show
+    // the receipt type; unparsed garbage still burns the shared window.
     const auto &parsedEnvelope = result.envelope;
     const bool isAck = parsedEnvelope.has_value() &&
                        parsedEnvelope->type.rfind(kAckTypePrefix, 0) == 0;
@@ -202,16 +206,16 @@ auto WsSession::send(std::string_view wire) -> bool {
             return false;
         }
         outgoing_.emplace_back(wire);
-        // Each msg.deliver handed to this session grants exactly the
-        // receipt budget it costs (see admitAckBudget): the real client
-        // answers one msg.ack-delivered per deliver and never re-acks a
-        // duplicate (sends are idempotent by id), so a post-offline
-        // replay of any size is never rate-limited, while receipt spam
-        // without deliveries is closed 4002. The wire is server-built
-        // and the anchor cannot appear inside a JSON string value (quotes
-        // are escaped there), so the scan is exact.
+        // Each msg.deliver handed to this session grants the receipts the
+        // real client answers it with (see admitAckBudget): one
+        // msg.ack-delivered, plus one msg.ack-read while the conversation
+        // is open on screen. Duplicates are never re-acked (sends are
+        // idempotent by id), so a post-offline replay of any size is never
+        // rate-limited. The wire is server-built and the anchor cannot
+        // appear inside a JSON string value (quotes are escaped there),
+        // so the scan is exact.
         if (wire.find(kDeliverTypeAnchor) != std::string::npos) {
-            ++ackBudget_;
+            ackBudget_ += kReceiptsPerDeliver;
         }
         if (writing_) {
             return true;
@@ -261,42 +265,60 @@ void WsSession::doWrite() {
         });
 }
 
-// Expires the sliding window and admits one envelope to it; an
+// Admits one envelope to a sliding 60 s window - entries at or below
+// now - kRateWindowMs expire first; false when the window is full. Both
+// budgets hold limits.envelopesPerMinute envelopes.
+auto WsSession::admitToWindow(std::deque<std::int64_t> &window,
+                              std::int64_t now) const -> bool {
+    while (!window.empty() && window.front() <= now - kRateWindowMs) {
+        window.pop_front();
+    }
+    if (static_cast<std::int64_t>(window.size()) >=
+        limits_.envelopesPerMinute) {
+        return false;
+    }
+    window.push_back(now);
+    return true;
+}
+
+// The shared budget: admits one envelope to the sliding window; an
 // over-budget envelope is told and closed 4002 (spec 4.5).
 auto WsSession::admitSharedBudget(std::int64_t now) -> bool {
-    while (!rateWindow_.empty() && rateWindow_.front() <= now - kRateWindowMs) {
-        rateWindow_.pop_front();
-    }
-    if (static_cast<std::int64_t>(rateWindow_.size()) >=
-        limits_.envelopesPerMinute) {
+    if (!admitToWindow(rateWindow_, now)) {
         static_cast<void>(send(errorEnvelope("rate_limited", "", now)));
         close(kWsCloseRateLimited);
         return false;
     }
-    rateWindow_.push_back(now);
     return true;
 }
 
-// The receipt budget: every msg.deliver this session was sent granted one
-// (see send()), every received msg.ack-* spends one. Receipts bypass the
-// shared window - a post-offline replay answers one receipt per delivered
-// message, and the shared limits.envelopesPerMinute would close a
-// well-behaved client in the middle of that burst. A receipt without a
-// grant is told and closed 4002, so receipt floods stay bounded.
+// The receipt budget. Every msg.deliver this session was sent grants
+// kReceiptsPerDeliver receipts (see send()), every received msg.ack-*
+// spends one; unused grants accumulate (an unread backlog). A receipt
+// without a grant is nothing unusual either - the msg.ack-read of a
+// conversation opened without a fresh delivery, a duplicate or stale ack -
+// so it is admitted through the session's own window of
+// limits.envelopesPerMinute ungranted receipts per 60 s and processed
+// normally; the first receipt beyond that window is told and closed 4002,
+// which bounds receipt floods at the shared budget's size per minute.
+// Receipts never touch the shared window: a post-offline replay is
+// answered with a receipt per delivered message, and the shared window
+// would close a well-behaved client in the middle of that burst.
 auto WsSession::admitAckBudget(std::int64_t now) -> bool {
-    bool granted = false;
     {
         const std::scoped_lock lock(writeMutex_);
         if (ackBudget_ > 0) {
             --ackBudget_;
-            granted = true;
+            return true;
         }
     }
-    if (!granted) {
+    // Only the io thread gets here (handleWire), as for rateWindow_.
+    if (!admitToWindow(ackWindow_, now)) {
         static_cast<void>(send(errorEnvelope("rate_limited", "", now)));
         close(kWsCloseRateLimited);
+        return false;
     }
-    return granted;
+    return true;
 }
 
 void WsSession::close(unsigned short code) {

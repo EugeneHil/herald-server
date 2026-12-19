@@ -108,6 +108,10 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
     void handleWire(std::string_view wire);
     auto admitSharedBudget(std::int64_t now) -> bool;
     auto admitAckBudget(std::int64_t now) -> bool;
+    // Admits one envelope to `window`, the sliding 60 s window both
+    // budgets use; false when the window is full.
+    auto admitToWindow(std::deque<std::int64_t> &window, std::int64_t now) const
+        -> bool;
     void doWrite();
     void doClose();
     void onWrite(beast::error_code errorCode, std::size_t /*bytes*/);
@@ -134,10 +138,14 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
     std::mutex writeMutex_;
     asio::steady_timer idleTimer_;
     std::deque<std::int64_t> rateWindow_;
-    // Receipt budget: one grant per msg.deliver sent to this session,
-    // spent by every received msg.ack-* envelope (see admitAckBudget).
-    // Guarded by writeMutex_: send() grants from any thread, the io
-    // thread spends.
+    // Receipts admitted without a grant (see admitAckBudget), one
+    // timestamp each: the session's own window of limits.envelopesPerMinute
+    // ungranted receipts per 60 s. Touched only on the io thread
+    // (handleWire), so it needs no lock - like rateWindow_.
+    std::deque<std::int64_t> ackWindow_;
+    // Receipt grants: two per msg.deliver sent to this session, spent by
+    // every received msg.ack-* envelope (see admitAckBudget). Guarded by
+    // writeMutex_: send() grants from any thread, the io thread spends.
     std::int64_t ackBudget_ = 0;
     std::int64_t lastActivityMs_ = 0;
     // Injected-clock deadline for the close handshake (see
