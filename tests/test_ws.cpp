@@ -26,6 +26,7 @@
 #include "server/http.hpp"
 #include "server/hub.hpp"
 #include "server/log.hpp"
+#include "server/messaging.hpp"
 #include "server/ws_session.hpp"
 #include "util/test_cert.hpp"
 
@@ -43,31 +44,16 @@ constexpr std::int64_t kSecondMs = 1000;
 constexpr std::int64_t kIdleTimeoutSec = 1; // fixture override, tiny on purpose
 constexpr std::int64_t kIdleAdvanceMs = 5 * kSecondMs;
 constexpr std::size_t kOversizeExtraBytes = 1024;
+// One more than the shared budget can take (600/min default): a backlog of
+// this size answers with an ack burst that must NOT trip the rate limit.
+constexpr int kAckStormMessages = 700;
 constexpr int kDropPollLimit = 50;
 constexpr auto kDropPollQuantum = std::chrono::milliseconds(10);
-// Bounds every blocking WsClient read: without it, a server that stops
-// answering (the regression this guards against) would hang the test.
+// Bounds every WsClient read: without it, a server that stops answering
+// (the regression the tests guard against) would hang the test. A socket
+// receive timeout is not enough - asio SSL synchronous reads spin on
+// EAGAIN and ignore it - so reads are asynchronous with a steady_timer.
 constexpr auto kReceiveTimeout = std::chrono::seconds(5);
-
-// The option takes a timeval on POSIX and a millisecond count (a DWORD,
-// which is an unsigned long) on Windows.
-auto boundReceives(tcp::socket &socket) -> void {
-#ifdef _WIN32
-    const auto timeout = static_cast<unsigned long>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(kReceiveTimeout)
-            .count());
-    static_cast<void>(::setsockopt(socket.native_handle(), SOL_SOCKET,
-                                   SO_RCVTIMEO,
-                                   reinterpret_cast<const char *>(&timeout),
-                                   static_cast<int>(sizeof(timeout))));
-#else
-    timeval timeout{};
-    timeout.tv_sec = static_cast<time_t>(kReceiveTimeout.count());
-    static_cast<void>(::setsockopt(socket.native_handle(), SOL_SOCKET,
-                                   SO_RCVTIMEO, &timeout,
-                                   static_cast<int>(sizeof(timeout))));
-#endif
-}
 
 // The database path for a test, with any previous files removed first (the
 // fixture's Store must open a fresh file; deleting it after opening would
@@ -100,8 +86,9 @@ class FakeClock {
     std::atomic<std::int64_t> nowMs_{kBaseMs};
 };
 
-// A sync WebSocket client over TLS with a bearer token. Sync SSL calls need
-// no io_context.run().
+// A WebSocket client over TLS with a bearer token. Reads are asynchronous
+// with a steady_timer bound (synchronous SSL reads ignore socket timeouts);
+// writes and the handshake stay synchronous - they always complete.
 class WsClient {
   public:
     WsClient(const std::string &token, unsigned short port)
@@ -113,7 +100,6 @@ class WsClient {
         const auto endpoints =
             resolver.resolve("127.0.0.1", std::to_string(port));
         asio::connect(stream_->next_layer().next_layer(), endpoints);
-        boundReceives(stream_->next_layer().next_layer());
         // The TLS handshake is explicit even under the websocket stream.
         stream_->next_layer().handshake(ssl::stream_base::client);
         // Beast 1.92 carries extra handshake headers through the decorator
@@ -129,12 +115,40 @@ class WsClient {
         stream_->write(asio::buffer(wire));
     }
 
-    // Reads one message; empty result = the peer closed the connection.
+    // Reads one message; empty result = the peer closed the connection or
+    // nothing arrived within kReceiveTimeout.
     auto receive() -> std::string {
         beast::flat_buffer buffer;
-        boost::system::error_code errorCode;
-        stream_->read(buffer, errorCode);
-        if (errorCode) {
+        boost::system::error_code readError;
+        bool timedOut = false;
+        asio::steady_timer timer{io_};
+        timer.expires_after(kReceiveTimeout);
+        stream_->async_read(
+            buffer,
+            [&timer, &readError](boost::system::error_code errorCode,
+                                 std::size_t) -> void {
+                static_cast<void>(timer.cancel());
+                readError = errorCode;
+            });
+        timer.async_wait(
+            [&](const boost::system::error_code &errorCode) -> void {
+                if (errorCode == asio::error::operation_aborted) {
+                    return; // the read won the race
+                }
+                timedOut = true;
+                // Abort the pending read so io_.run() can return; the stream
+                // is dead afterwards, which is fine - the test already failed
+                // its wait. beast 1.92 has no stream cancel(): aborting the
+                // lowest layer aborts the whole read chain.
+                boost::system::error_code ignored;
+                // The lint matches the POSIX ::cancel by name; this asio
+                // cancel returns nothing.
+                // NOLINTNEXTLINE(bugprone-unused-return-value)
+                stream_->next_layer().lowest_layer().cancel(ignored);
+            });
+        io_.run();
+        io_.restart();
+        if (readError || timedOut) {
             return "";
         }
         auto wire = beast::buffers_to_string(buffer.data());
@@ -181,11 +195,18 @@ class WsFixture {
           store_(std::make_unique<server::Store>(
               dbPath_, []() -> std::string { return "TESTCODE"; },
               [this]() -> std::int64_t { return clock_.tick(); })),
-          hub_([this]() -> std::int64_t { return clock_.tick(); }) {
+          hub_([this]() -> std::int64_t { return clock_.tick(); }),
+          messaging_(*store_, hub_,
+                     [this]() -> std::int64_t { return clock_.tick(); }) {
         sslContext_.use_certificate_chain_file(paths_.first);
         sslContext_.use_private_key_file(paths_.second, ssl::context::pem);
         store_->migrate();
 
+        // Reconnects push the undelivered backlog from the hub's attach
+        // path (the production wiring, cli.cpp).
+        hub_.setConnectHook([this](const std::string &user) -> void {
+            messaging_.onConnect(user);
+        });
         hooks_.authenticate = [this](const std::string &authorization)
             -> std::optional<server::Device> {
             server::HttpRequest request;
@@ -194,7 +215,7 @@ class WsFixture {
         };
         hooks_.hub = &hub_;
         hooks_.callSink = &callSink_;
-        hooks_.msgSink = &msgSink_;
+        hooks_.msgSink = &messaging_;
         hooks_.limits = limits_;
         hooks_.nowMs = [this]() -> std::int64_t { return clock_.tick(); };
 
@@ -239,8 +260,10 @@ class WsFixture {
     server::Limits limits_;
     std::unique_ptr<server::Store> store_;
     server::Hub hub_;
+    // io_ and sslContext_ precede the messaging sink's dependencies being
     CountingSink callSink_;
-    server::NullSink msgSink_;
+    // messaging_ references store_ and hub_, both declared above.
+    server::Messaging messaging_;
     server::WsHooks hooks_;
     asio::io_context io_;
     ssl::context sslContext_{ssl::context::tls_server};
@@ -653,4 +676,145 @@ TEST(Ws, CloseHandshakeDeadlineDropsSilentPeer) {
     // The socket is closed as well: the ignoring client's bounded read
     // ends instead of hanging.
     EXPECT_EQ(anna.receive(), "");
+}
+
+// Seeds one stored message from bob to anna and returns quietly.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+auto seedMessage(server::Store &store, const std::string &msgId,
+                 std::int64_t tsMs) -> void {
+    static_cast<void>(store.storeMessage(
+        {msgId, "bob", "anna", "hello", std::nullopt, 0, tsMs}));
+}
+
+// A post-offline replay: the connect hook pushes the whole undelivered
+// backlog and the client answers one msg.ack-delivered per message (the
+// measured MessagingService pattern, duplicates never re-acked). That ack
+// burst is legitimate traffic and must not trip the shared 600/min budget.
+TEST(Ws, AckStormFromBacklogIsNotRateLimited) {
+    WsFixture fixture("ack-storm"); // default limits: 600 envelopes/min
+    registerDeviceToken(fixture.store(), "anna", "token-anna");
+    registerDeviceToken(fixture.store(), "bob", "token-bob");
+    const auto conv = server::conversationKey("anna", "bob");
+    for (int i = 0; i < kAckStormMessages; ++i) {
+        seedMessage(fixture.store(), "storm-" + std::to_string(i), kBaseMs + i);
+    }
+
+    WsClient anna("token-anna", fixture.port());
+    static_cast<void>(anna.receive()); // own presence
+    for (int i = 0; i < kAckStormMessages; ++i) {
+        static_cast<void>(anna.receive()); // the msg.deliver backlog
+    }
+
+    for (int i = 0; i < kAckStormMessages; ++i) {
+        const auto ack = herald::Envelope{
+            herald::kCurrentVersion,
+            std::string(herald::kTypeMsgAckDelivered),
+            "ack-" + std::to_string(i),
+            kBaseMs,
+            herald::MsgAck{conv, i + 1}.toBody(),
+        };
+        anna.sendText(herald::serialize(ack));
+    }
+    // The session must still be open: a ping is answered with a pong.
+    const auto ping = herald::Envelope{
+        herald::kCurrentVersion,
+        std::string(herald::kTypeSessionPing),
+        "p-storm",
+        kBaseMs,
+        nlohmann::json::object(),
+    };
+    anna.sendText(herald::serialize(ping));
+    EXPECT_EQ(wireType(anna.receive()), std::string(herald::kTypeSessionPong));
+}
+
+// An ack without a single msg.deliver ever sent to this session: the
+// budget is empty, the envelope is told and the session closed 4002.
+TEST(Ws, AckWithoutGrantCloses4002) {
+    WsFixture fixture("ack-no-grant");
+    registerDeviceToken(fixture.store(), "anna", "token-anna");
+    WsClient anna("token-anna", fixture.port());
+    static_cast<void>(anna.receive()); // own presence
+
+    const auto ack = herald::Envelope{
+        herald::kCurrentVersion,
+        std::string(herald::kTypeMsgAckDelivered),
+        "a1",
+        kBaseMs,
+        herald::MsgAck{server::conversationKey("anna", "bob"), 1}.toBody(),
+    };
+    anna.sendText(herald::serialize(ack));
+    const auto error = anna.receive();
+    EXPECT_EQ(wireType(error), std::string(herald::kTypeSessionError));
+    EXPECT_EQ(parseJson(error).at("body").value("code", ""), "rate_limited");
+    static_cast<void>(anna.receive()); // the close frame
+    EXPECT_EQ(anna.closeCode(), 4002);
+}
+
+// Same as above with a real backlog: grants cover exactly the delivered
+// count, so the first over-budget ack closes the session.
+TEST(Ws, AckBeyondDeliveredCountCloses4002) {
+    WsFixture fixture("ack-over");
+    registerDeviceToken(fixture.store(), "anna", "token-anna");
+    registerDeviceToken(fixture.store(), "bob", "token-bob");
+    const auto conv = server::conversationKey("anna", "bob");
+    for (int i = 0; i < 3; ++i) {
+        seedMessage(fixture.store(), "over-" + std::to_string(i), kBaseMs + i);
+    }
+
+    WsClient anna("token-anna", fixture.port());
+    static_cast<void>(anna.receive()); // own presence
+    for (int i = 0; i < 3; ++i) {
+        static_cast<void>(anna.receive()); // msg.deliver x3
+    }
+
+    for (int i = 0; i < 4; ++i) {
+        const auto ack = herald::Envelope{
+            herald::kCurrentVersion,
+            std::string(herald::kTypeMsgAckDelivered),
+            "oack-" + std::to_string(i),
+            kBaseMs,
+            herald::MsgAck{conv, i + 1}.toBody(),
+        };
+        anna.sendText(herald::serialize(ack));
+    }
+    const auto error = anna.receive();
+    EXPECT_EQ(wireType(error), std::string(herald::kTypeSessionError));
+    EXPECT_EQ(parseJson(error).at("body").value("code", ""), "rate_limited");
+    static_cast<void>(anna.receive()); // the close frame
+    EXPECT_EQ(anna.closeCode(), 4002);
+}
+
+// Pin: the shared budget still applies to non-ack envelopes - here
+// msg.sync - even though acks are exempt from it.
+TEST(Ws, MessageFloodStillCloses4002) {
+    server::Limits limits;
+    limits.envelopesPerMinute = 2;
+    WsFixture fixture("msg-flood", limits);
+    registerDeviceToken(fixture.store(), "anna", "token-anna");
+    WsClient anna("token-anna", fixture.port());
+    static_cast<void>(anna.receive());
+
+    const auto sync = herald::Envelope{
+        herald::kCurrentVersion,
+        std::string(herald::kTypeMsgSync),
+        "s",
+        kBaseMs,
+        herald::MsgSync{server::conversationKey("anna", "bob"), 0}.toBody(),
+    };
+    anna.sendText(herald::serialize(sync));
+    anna.sendText(herald::serialize(sync));
+    anna.sendText(herald::serialize(sync)); // over the budget of 2
+
+    bool sawRateLimited = false;
+    for (int i = 0; i < 4 && !sawRateLimited; ++i) {
+        const auto wire = anna.receive();
+        if (wireType(wire) == std::string(herald::kTypeSessionError)) {
+            const auto parsed = parseJson(wire);
+            EXPECT_EQ(parsed.at("body").value("code", ""), "rate_limited");
+            sawRateLimited = true;
+        }
+    }
+    EXPECT_TRUE(sawRateLimited);
+    static_cast<void>(anna.receive()); // the close frame
+    EXPECT_EQ(anna.closeCode(), 4002);
 }
