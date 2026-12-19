@@ -59,6 +59,36 @@
         "CMAKE_PREFIX_PATH": "/opt/homebrew/opt/openssl@3;/opt/homebrew/opt/sqlite;/opt/homebrew",
         "CMAKE_CXX_FLAGS": "-fprofile-instr-generate -fcoverage-mapping"
       }
+    },
+    {
+      "name": "asan",
+      "displayName": "herald-server AddressSanitizer (macOS, ASan)",
+      "description": "macOS AddressSanitizer build, wired like the coverage preset (flags only, no CMakeLists.txt logic): a heap-use-after-free, a use-after-destroy or an overflow aborts the offending test with a report that names the access and the free site. Works with Apple clang and with Homebrew LLVM; the matching test preset symbolizes reports through Homebrew LLVM's llvm-symbolizer.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "BOOST_ROOT": "/opt/homebrew/opt/boost",
+        "OPENSSL_ROOT_DIR": "/opt/homebrew/opt/openssl@3",
+        "CMAKE_PREFIX_PATH": "/opt/homebrew/opt/openssl@3;/opt/homebrew/opt/sqlite;/opt/homebrew",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address -fno-omit-frame-pointer"
+      }
+    },
+    {
+      "name": "tsan",
+      "displayName": "herald-server ThreadSanitizer (macOS, TSan)",
+      "description": "macOS ThreadSanitizer build, wired like the coverage preset (flags only, no CMakeLists.txt logic): a data race fails the offending test with a report naming both racing accesses. Works with Apple clang and with Homebrew LLVM; the matching test preset symbolizes reports through Homebrew LLVM's llvm-symbolizer.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/tsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "BOOST_ROOT": "/opt/homebrew/opt/boost",
+        "OPENSSL_ROOT_DIR": "/opt/homebrew/opt/openssl@3",
+        "CMAKE_PREFIX_PATH": "/opt/homebrew/opt/openssl@3;/opt/homebrew/opt/sqlite;/opt/homebrew",
+        "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer"
+      }
     }
   ],
   "buildPresets": [
@@ -78,6 +108,14 @@
     {
       "name": "coverage",
       "configurePreset": "coverage"
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan"
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan"
     }
   ],
   "testPresets": [
@@ -111,6 +149,26 @@
       },
       "environment": {
         "LLVM_PROFILE_FILE": "${sourceDir}/build/coverage/%p.profraw"
+      }
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "environment": {
+        "ASAN_OPTIONS": "external_symbolizer_path=/opt/homebrew/opt/llvm/bin/llvm-symbolizer"
+      }
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "environment": {
+        "TSAN_OPTIONS": "external_symbolizer_path=/opt/homebrew/opt/llvm/bin/llvm-symbolizer"
       }
     }
   ]
