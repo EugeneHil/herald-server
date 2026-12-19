@@ -1,8 +1,9 @@
 // Messaging integration tests (Plan 3 Task 7): the Store v2 message tables
 // directly, then the full server stack (TLS listener, websocket sessions,
-// hub, messaging sink) on an ephemeral port with sync Beast WebSocket
-// clients. The injected clock drives every timestamp, so assertions are
-// exact; drains are bounded by a session.ping probe, so there are no sleeps.
+// hub, messaging sink) on an ephemeral port with Beast WebSocket clients.
+// The injected clock drives every timestamp, so assertions are exact;
+// drains are bounded by a session.ping probe and every read by a timer, so
+// there are no sleeps and no hang.
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -46,6 +47,11 @@ constexpr std::int64_t kBaseMs = 1790000000000;
 constexpr std::int64_t kDeliveredUpto = 3;
 constexpr std::int64_t kStaleDelivered = 1;
 constexpr std::int64_t kReadUpto = 5;
+// Bounds every WsClient read: without it, a server that stops answering
+// (the regression the tests guard against) would hang the test. A socket
+// receive timeout is not enough - asio SSL synchronous reads spin on
+// EAGAIN and ignore it - so reads are asynchronous with a steady_timer.
+constexpr auto kReceiveTimeout = std::chrono::seconds(5);
 
 // The database path for a test, with any previous files removed first (the
 // fixture's Store must open a fresh file; TempDir persists across runs, so
@@ -90,8 +96,9 @@ class FakeClock {
     std::atomic<std::int64_t> nowMs_{kBaseMs};
 };
 
-// A sync WebSocket client over TLS with a bearer token. Sync SSL calls need
-// no io_context.run().
+// A WebSocket client over TLS with a bearer token. Reads are asynchronous
+// with a steady_timer bound (synchronous SSL reads ignore socket timeouts);
+// writes and the handshake stay synchronous - they always complete.
 class WsClient {
   public:
     WsClient(const std::string &token, unsigned short port)
@@ -118,12 +125,40 @@ class WsClient {
         stream_->write(asio::buffer(wire));
     }
 
-    // Reads one message; empty result = the peer closed the connection.
+    // Reads one message; empty result = the peer closed the connection or
+    // nothing arrived within kReceiveTimeout.
     auto receive() -> std::string {
         beast::flat_buffer buffer;
-        boost::system::error_code errorCode;
-        stream_->read(buffer, errorCode);
-        if (errorCode) {
+        boost::system::error_code readError;
+        bool timedOut = false;
+        asio::steady_timer timer{io_};
+        timer.expires_after(kReceiveTimeout);
+        stream_->async_read(
+            buffer,
+            [&timer, &readError](boost::system::error_code errorCode,
+                                 std::size_t) -> void {
+                static_cast<void>(timer.cancel());
+                readError = errorCode;
+            });
+        timer.async_wait(
+            [&](const boost::system::error_code &errorCode) -> void {
+                if (errorCode == asio::error::operation_aborted) {
+                    return; // the read won the race
+                }
+                timedOut = true;
+                // Abort the pending read so io_.run() can return; the stream
+                // is dead afterwards, which is fine - the test already failed
+                // its wait. beast 1.92 has no stream cancel(): aborting the
+                // lowest layer aborts the whole read chain.
+                boost::system::error_code ignored;
+                // The lint matches the POSIX ::cancel by name; this asio
+                // cancel returns nothing.
+                // NOLINTNEXTLINE(bugprone-unused-return-value)
+                stream_->next_layer().lowest_layer().cancel(ignored);
+            });
+        io_.run();
+        io_.restart();
+        if (readError || timedOut) {
             return "";
         }
         auto wire = beast::buffers_to_string(buffer.data());
@@ -292,7 +327,13 @@ auto waitFor(WsClient &client,
              const std::function<bool(const nlohmann::json &)> &match,
              int maxFrames = 16) -> std::string {
     for (int frame = 0; frame < maxFrames; ++frame) {
-        const auto wire = client.receive();
+        // Not const: the wire is moved out by the matching return.
+        auto wire = client.receive();
+        // Nothing more arrives once the connection ended (or its read timed
+        // out): stop here instead of spending the frame budget on it.
+        if (wire.empty()) {
+            return "";
+        }
         const auto parsed = parseJson(wire);
         if (!parsed.is_discarded() && match(parsed)) {
             return wire;
@@ -303,7 +344,8 @@ auto waitFor(WsClient &client,
 
 // Bounds a drain: sends a session.ping and collects every frame until the
 // pong (inclusive). Whatever the server pushed between the last action and
-// the probe is inside the returned window.
+// the probe is inside the returned window. A connection that ends before
+// the pong fails the test and ends the drain.
 auto drainUntilPong(WsClient &client) -> std::vector<std::string> {
     client.sendText(herald::serialize(
         wireEnvelope(herald::kTypeSessionPing, nlohmann::json::object())));
@@ -314,6 +356,12 @@ auto drainUntilPong(WsClient &client) -> std::vector<std::string> {
         frames.push_back(wire);
         if (!parsed.is_discarded() &&
             parsed.value("type", "") == std::string(herald::kTypeSessionPong)) {
+            return frames;
+        }
+        if (wire.empty()) {
+            // Without this exit the drain would spin on the dead connection
+            // forever.
+            ADD_FAILURE() << "the connection ended before the pong";
             return frames;
         }
     }
@@ -737,11 +785,7 @@ TEST(Messaging, AckWithNonKeyConversationDropped) {
     WsClient alice("token-alice", fixture.port());
     WsClient bob("token-bob", fixture.port());
 
-    // Two deliveries so each of the two acks below spends its own receipt
-    // grant: a receipt without a grant closes the session 4002 before the
-    // sink could drop it for the non-key body.
     sendAndExpect(alice, &bob, "m1", "bob", "one");
-    sendAndExpect(alice, &bob, "m2", "bob", "two");
 
     // A bare username names no conversation: acks and syncs carry the
     // canonical conversation key, anything else is dropped whole.
@@ -768,10 +812,7 @@ TEST(Messaging, ReceiptsNeverRegress) {
     WsClient alice("token-alice", fixture.port());
     WsClient bob("token-bob", fixture.port());
 
-    // Two deliveries so each of the two acks below spends its own receipt
-    // grant (a receipt without a grant closes the session 4002).
     sendAndExpect(alice, &bob, "m1", "bob", "one");
-    sendAndExpect(alice, &bob, "m2", "bob", "two");
 
     const auto conversation = server::conversationKey("alice", "bob");
     bob.sendText(herald::serialize(

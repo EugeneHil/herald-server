@@ -17,14 +17,21 @@
 //   receipts. Bodies that name anything but the sender's own two-part
 //   conversation key are dropped whole;
 // - receipts are budgeted per session, separately from the shared
-//   limits.envelopesPerMinute window (default 600): the session grants one
-//   receipt per msg.deliver it was sent and spends one per msg.ack-* it
-//   receives, so a post-offline replay - one receipt per delivered
-//   message, which is what the real client sends (duplicates are never
-//   re-acked, sends are idempotent by id) - is never rate-limited no
-//   matter how large the backlog, while receipt spam without deliveries
-//   is closed 4002. Every other envelope (pings, msg.sync, msg.send,
-//   call.*/file.*) still burns the shared window;
+//   limits.envelopesPerMinute window (default 600). The session grants two
+//   receipts per msg.deliver it was sent - the client answers a delivered
+//   message with msg.ack-delivered and, while the conversation is open on
+//   screen, with msg.ack-read as well - and spends one grant per msg.ack-*
+//   it receives; unused grants accumulate (an unread backlog), so a
+//   post-offline replay is never rate-limited no matter how large the
+//   backlog. A receipt with no grant behind it - the msg.ack-read of a
+//   conversation opened without a fresh delivery, a duplicate or stale
+//   ack - is admitted through a per-session window of
+//   limits.envelopesPerMinute ungranted receipts per 60 s and processed
+//   normally; the first receipt beyond that window is answered with
+//   session.error{code:"rate_limited"} and the session is closed 4002,
+//   which bounds receipt floods at the shared budget's size per minute.
+//   Every other envelope (pings, msg.sync, msg.send, call.*/file.*) burns
+//   the shared window as before;
 // - msg.sync{conversation, afterSeq} replays one msg.deliver per stored
 //   message after afterSeq, in seq order; the conversation is the canonical
 //   key, and a key the sender is not part of replays nothing;

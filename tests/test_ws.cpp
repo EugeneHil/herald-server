@@ -9,6 +9,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -45,8 +46,17 @@ constexpr std::int64_t kIdleTimeoutSec = 1; // fixture override, tiny on purpose
 constexpr std::int64_t kIdleAdvanceMs = 5 * kSecondMs;
 constexpr std::size_t kOversizeExtraBytes = 1024;
 // One more than the shared budget can take (600/min default): a backlog of
-// this size answers with an ack burst that must NOT trip the rate limit.
+// this size is answered with TWO receipts per message (delivered and read),
+// a burst that must NOT trip any budget.
 constexpr int kAckStormMessages = 700;
+// The envelopesPerMinute of the tests that fill the ungranted receipt
+// window quickly; it bounds the shared window just the same.
+constexpr int kTinyBudget = 3;
+// The length of the rate windows (shared and ungranted receipts): entries
+// this old expire.
+constexpr std::int64_t kRateWindowMs = 60 * kSecondMs;
+// Deliveries seeded for the test that spends the grants first.
+constexpr int kDeliveredMessages = 3;
 constexpr int kDropPollLimit = 50;
 constexpr auto kDropPollQuantum = std::chrono::milliseconds(10);
 // Bounds every WsClient read: without it, a server that stops answering
@@ -686,12 +696,70 @@ auto seedMessage(server::Store &store, const std::string &msgId,
         {msgId, "bob", "anna", "hello", std::nullopt, 0, tsMs}));
 }
 
-// A post-offline replay: the connect hook pushes the whole undelivered
-// backlog and the client answers one msg.ack-delivered per message (the
-// measured MessagingService pattern, duplicates never re-acked). That ack
-// burst is legitimate traffic and must not trip the shared 600/min budget.
-TEST(Ws, AckStormFromBacklogIsNotRateLimited) {
-    WsFixture fixture("ack-storm"); // default limits: 600 envelopes/min
+// A session envelope with a fresh id (only the test thread sends, so a
+// counter is enough).
+auto envelope(std::string_view type, nlohmann::json body) -> herald::Envelope {
+    static int nextId = 0;
+    return {
+        herald::kCurrentVersion,
+        std::string(type),
+        "e" + std::to_string(++nextId),
+        kBaseMs,
+        std::move(body),
+    };
+}
+
+// One msg.ack-* envelope at watermark `uptoSeq`.
+auto ackEnvelope(std::string_view type, std::int64_t uptoSeq,
+                 const std::string &conversation) -> herald::Envelope {
+    return envelope(type, herald::MsgAck{conversation, uptoSeq}.toBody());
+}
+
+// The "code" of a session.error wire string; "" for anything else.
+auto errorCode(const std::string &wire) -> std::string {
+    const auto parsed = parseJson(wire);
+    if (!parsed.is_object() ||
+        parsed.value("type", "") != herald::kTypeSessionError) {
+        return "";
+    }
+    return parsed.value("body", nlohmann::json::object()).value("code", "");
+}
+
+// Sends one session.ping and expects the pong: the proof that the session
+// is still open and has handled everything sent before the ping.
+auto expectPong(WsClient &client) -> void {
+    client.sendText(herald::serialize(
+        envelope(herald::kTypeSessionPing, nlohmann::json::object())));
+    EXPECT_EQ(wireType(client.receive()),
+              std::string(herald::kTypeSessionPong));
+}
+
+// The over-budget ending: one session.error{rate_limited}, then the
+// server's 4002 close.
+auto expectRateLimitedClose(WsClient &client) -> void {
+    EXPECT_EQ(errorCode(client.receive()), "rate_limited");
+    static_cast<void>(client.receive()); // the close frame
+    EXPECT_EQ(client.closeCode(), 4002);
+}
+
+// Sends `count` msg.ack-read envelopes at rising watermarks.
+auto sendReadAcks(WsClient &client, const std::string &conversation, int count)
+    -> void {
+    for (int i = 0; i < count; ++i) {
+        client.sendText(herald::serialize(
+            ackEnvelope(herald::kTypeMsgAckRead, i + 1, conversation)));
+    }
+}
+
+// A post-offline replay above the shared budget, answered the way the real
+// client does with the conversation open on screen (MessagingService's
+// handleDeliver plus the view model's read-on-delivery): one
+// msg.ack-delivered AND one msg.ack-read per delivered message, two
+// receipts for one msg.deliver. `readFirst` picks the order inside every
+// pair. That burst is legitimate traffic and must not trip any budget.
+auto expectBacklogAckStormNotRateLimited(const std::string &name,
+                                         bool readFirst) -> void {
+    WsFixture fixture(name); // default limits: 600 envelopes/min
     registerDeviceToken(fixture.store(), "anna", "token-anna");
     registerDeviceToken(fixture.store(), "bob", "token-bob");
     const auto conv = server::conversationKey("anna", "bob");
@@ -706,82 +774,120 @@ TEST(Ws, AckStormFromBacklogIsNotRateLimited) {
     }
 
     for (int i = 0; i < kAckStormMessages; ++i) {
-        const auto ack = herald::Envelope{
-            herald::kCurrentVersion,
-            std::string(herald::kTypeMsgAckDelivered),
-            "ack-" + std::to_string(i),
-            kBaseMs,
-            herald::MsgAck{conv, i + 1}.toBody(),
-        };
-        anna.sendText(herald::serialize(ack));
+        const auto seq = i + 1;
+        const auto delivered = herald::serialize(
+            ackEnvelope(herald::kTypeMsgAckDelivered, seq, conv));
+        const auto read =
+            herald::serialize(ackEnvelope(herald::kTypeMsgAckRead, seq, conv));
+        anna.sendText(readFirst ? read : delivered);
+        anna.sendText(readFirst ? delivered : read);
     }
     // The session must still be open: a ping is answered with a pong.
-    const auto ping = herald::Envelope{
-        herald::kCurrentVersion,
-        std::string(herald::kTypeSessionPing),
-        "p-storm",
-        kBaseMs,
-        nlohmann::json::object(),
-    };
-    anna.sendText(herald::serialize(ping));
-    EXPECT_EQ(wireType(anna.receive()), std::string(herald::kTypeSessionPong));
+    expectPong(anna);
 }
 
-// An ack without a single msg.deliver ever sent to this session: the
-// budget is empty, the envelope is told and the session closed 4002.
-TEST(Ws, AckWithoutGrantCloses4002) {
-    WsFixture fixture("ack-no-grant");
-    registerDeviceToken(fixture.store(), "anna", "token-anna");
-    WsClient anna("token-anna", fixture.port());
-    static_cast<void>(anna.receive()); // own presence
-
-    const auto ack = herald::Envelope{
-        herald::kCurrentVersion,
-        std::string(herald::kTypeMsgAckDelivered),
-        "a1",
-        kBaseMs,
-        herald::MsgAck{server::conversationKey("anna", "bob"), 1}.toBody(),
-    };
-    anna.sendText(herald::serialize(ack));
-    const auto error = anna.receive();
-    EXPECT_EQ(wireType(error), std::string(herald::kTypeSessionError));
-    EXPECT_EQ(parseJson(error).at("body").value("code", ""), "rate_limited");
-    static_cast<void>(anna.receive()); // the close frame
-    EXPECT_EQ(anna.closeCode(), 4002);
+TEST(Ws, AckStormFromBacklogIsNotRateLimited) {
+    expectBacklogAckStormNotRateLimited("ack-storm", false);
 }
 
-// Same as above with a real backlog: grants cover exactly the delivered
-// count, so the first over-budget ack closes the session.
-TEST(Ws, AckBeyondDeliveredCountCloses4002) {
-    WsFixture fixture("ack-over");
+// The same replay with the read receipt first inside every pair.
+TEST(Ws, AckStormReadBeforeDeliveredIsNotRateLimited) {
+    expectBacklogAckStormNotRateLimited("ack-storm-read-first", true);
+}
+
+// The client answers an opened conversation that already holds messages
+// with one msg.ack-read (MessagingService.open). Nothing was delivered to
+// this session behind it, so the receipt has no grant: it is still
+// processed - the read watermark moves - and the session stays open.
+TEST(Ws, AckReadOnOpenWithoutDeliveriesStaysOpen) {
+    WsFixture fixture("ack-read-on-open"); // default limits: 600 envelopes/min
     registerDeviceToken(fixture.store(), "anna", "token-anna");
     registerDeviceToken(fixture.store(), "bob", "token-bob");
     const auto conv = server::conversationKey("anna", "bob");
-    for (int i = 0; i < 3; ++i) {
+    // A message bob sent in an earlier session of anna's: it was delivered
+    // then (her delivered watermark covers it), so her connect hook pushes
+    // nothing, and it is unread to this day.
+    seedMessage(fixture.store(), "open-1", kBaseMs);
+    fixture.store().advanceReceipts(conv, "anna", "bob", 1, 0);
+
+    WsClient anna("token-anna", fixture.port());
+    static_cast<void>(anna.receive()); // own presence
+
+    anna.sendText(
+        herald::serialize(ackEnvelope(herald::kTypeMsgAckRead, 1, conv)));
+    expectPong(anna);
+    EXPECT_EQ(fixture.store().receiptsOf(conv, "anna", "bob").second, 1);
+}
+
+// Receipts with no grant behind them - the ack-read of a conversation
+// reopened, a duplicate or a stale ack - are admitted through the session's
+// own window of limits.envelopesPerMinute ungranted receipts per 60 s,
+// apart from the shared window: inside it they are processed and the
+// session stays open, the first receipt beyond it is told and closed 4002.
+TEST(Ws, UngrantedAckFloodCloses4002) {
+    server::Limits limits;
+    limits.envelopesPerMinute = kTinyBudget;
+    WsFixture fixture("ack-no-grant", limits);
+    registerDeviceToken(fixture.store(), "anna", "token-anna");
+    const auto conv = server::conversationKey("anna", "bob");
+    WsClient anna("token-anna", fixture.port());
+    static_cast<void>(anna.receive()); // own presence
+
+    // The two windows are apart: two pings already sit in the shared one,
+    // a full ungranted window still fits, and so does the ping after it.
+    expectPong(anna);
+    expectPong(anna);
+    sendReadAcks(anna, conv, kTinyBudget);
+    expectPong(anna);
+
+    // Entries expire after 60 s, by the shared window's rule: a fresh
+    // ungranted window.
+    fixture.clock().advance(kRateWindowMs);
+    sendReadAcks(anna, conv, kTinyBudget);
+    expectPong(anna);
+
+    // Beyond the window: told and closed.
+    sendReadAcks(anna, conv, 1);
+    expectRateLimitedClose(anna);
+}
+
+// The same with real deliveries: every msg.deliver grants both receipts
+// the client answers it with (delivered and read), so twice the delivered
+// count is covered by grants. Only then does the ungranted window apply,
+// and the first receipt beyond it closes the session.
+TEST(Ws, AckFloodBeyondGrantsCloses4002) {
+    server::Limits limits;
+    limits.envelopesPerMinute = kTinyBudget;
+    WsFixture fixture("ack-over", limits);
+    registerDeviceToken(fixture.store(), "anna", "token-anna");
+    registerDeviceToken(fixture.store(), "bob", "token-bob");
+    const auto conv = server::conversationKey("anna", "bob");
+    for (int i = 0; i < kDeliveredMessages; ++i) {
         seedMessage(fixture.store(), "over-" + std::to_string(i), kBaseMs + i);
     }
 
     WsClient anna("token-anna", fixture.port());
     static_cast<void>(anna.receive()); // own presence
-    for (int i = 0; i < 3; ++i) {
-        static_cast<void>(anna.receive()); // msg.deliver x3
+    for (int i = 0; i < kDeliveredMessages; ++i) {
+        static_cast<void>(anna.receive()); // the msg.deliver backlog
     }
 
-    for (int i = 0; i < 4; ++i) {
-        const auto ack = herald::Envelope{
-            herald::kCurrentVersion,
-            std::string(herald::kTypeMsgAckDelivered),
-            "oack-" + std::to_string(i),
-            kBaseMs,
-            herald::MsgAck{conv, i + 1}.toBody(),
-        };
-        anna.sendText(herald::serialize(ack));
+    // The client's answer to every delivered message: delivered, then read.
+    for (int i = 0; i < kDeliveredMessages; ++i) {
+        anna.sendText(herald::serialize(
+            ackEnvelope(herald::kTypeMsgAckDelivered, i + 1, conv)));
+        anna.sendText(herald::serialize(
+            ackEnvelope(herald::kTypeMsgAckRead, i + 1, conv)));
     }
-    const auto error = anna.receive();
-    EXPECT_EQ(wireType(error), std::string(herald::kTypeSessionError));
-    EXPECT_EQ(parseJson(error).at("body").value("code", ""), "rate_limited");
-    static_cast<void>(anna.receive()); // the close frame
-    EXPECT_EQ(anna.closeCode(), 4002);
+    expectPong(anna);
+
+    // The grants are spent: further receipts ride the ungranted window.
+    sendReadAcks(anna, conv, kTinyBudget);
+    expectPong(anna);
+
+    // Beyond it: told and closed.
+    sendReadAcks(anna, conv, 1);
+    expectRateLimitedClose(anna);
 }
 
 // Pin: the shared budget still applies to non-ack envelopes - here
