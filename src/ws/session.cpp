@@ -302,8 +302,8 @@ auto WsSession::admitSharedBudget(std::int64_t now) -> bool {
 // normally; the first receipt beyond that window is told and closed 4002,
 // which bounds receipt floods at the shared budget's size per minute.
 // Receipts never touch the shared window: a post-offline replay is
-// answered with a receipt per delivered message, and the shared window
-// would close a well-behaved client in the middle of that burst.
+// answered with both receipts per delivered message, and the shared
+// window would close a well-behaved client in the middle of that burst.
 auto WsSession::admitAckBudget(std::int64_t now) -> bool {
     {
         const std::scoped_lock lock(writeMutex_);
