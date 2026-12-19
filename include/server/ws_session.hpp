@@ -35,6 +35,11 @@ inline constexpr unsigned short kWsCloseAnotherSocket = 4001;
 inline constexpr unsigned short kWsCloseRateLimited = 4002;
 inline constexpr unsigned short kWsCloseHelloMismatch = 4003;
 
+// The close handshake deadline: a peer that never answers the server's
+// close frame must not hold the closing session (and its socket) open.
+// Clearly shorter than the default idle timeout of 300 s.
+inline constexpr std::int64_t kWsCloseHandshakeTimeoutMs = 5000;
+
 namespace beast = boost::beast; // from <boost/beast.hpp>
 namespace asio = boost::asio;   // from <boost/asio.hpp>
 
@@ -128,6 +133,11 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
     asio::steady_timer idleTimer_;
     std::deque<std::int64_t> rateWindow_;
     std::int64_t lastActivityMs_ = 0;
+    // Injected-clock deadline for the close handshake (see
+    // kWsCloseHandshakeTimeoutMs): checkIdle drops the session once it
+    // passes while closing_. Set in close() on the io thread, read in
+    // checkIdle on the io thread.
+    std::int64_t closeDeadlineMs_ = 0;
     // How the close handshake ended, for the ws_closed log line drop()
     // writes once: "dropped" until a completed async_close (completed,
     // or stream_error with the beast message) reclassifies the ending.
