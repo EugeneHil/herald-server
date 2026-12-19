@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/design/herald-icon.png" width="120" alt="Herald icon"/>
+  <img src="docs/images/icon.png" width="120" alt="Herald icon"/>
 </p>
 
 <h1 align="center">herald-server</h1>
