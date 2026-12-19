@@ -3,6 +3,7 @@
 // port; sync Beast WebSocket clients play alice (caller), bob (callee) and
 // carol (a third user). The injected clock drives the ring/connect timers,
 // which poll every 100 ms against it - no sleeps in the tests.
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -57,11 +58,19 @@ auto freshRegistryDbPath(const std::string &name) -> std::string {
 // Fixed clock moved explicitly by the test.
 class FakeClock {
   public:
-    [[nodiscard]] auto tick() const -> std::int64_t { return nowMs_; }
-    void advance(std::int64_t deltaMs) { nowMs_ += deltaMs; }
+    // Atomic: the io thread ticks while the test thread advances, so the
+    // harness adds no data race of its own.
+    [[nodiscard]] auto tick() const -> std::int64_t {
+        return nowMs_.load(std::memory_order_relaxed);
+    }
+    void advance(std::int64_t deltaMs) {
+        nowMs_.store(nowMs_.load(std::memory_order_relaxed) + deltaMs,
+                     std::memory_order_relaxed);
+    }
 
   private:
-    std::int64_t nowMs_ = kBaseMs;
+    // Atomic: the io thread ticks while the test thread advances.
+    std::atomic<std::int64_t> nowMs_{kBaseMs};
 };
 
 // A sync WebSocket client over TLS with a bearer token. Sync SSL calls need

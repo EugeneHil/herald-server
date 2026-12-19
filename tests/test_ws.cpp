@@ -3,6 +3,7 @@
 // client in this file talks to it. Clocks injectable: idle and rate checks
 // advance time explicitly, no sleeps (the idle timer polls every 100 ms).
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -84,11 +85,19 @@ auto freshWsDbPath(const std::string &name) -> std::string {
 // Fixed clock moved explicitly by the test.
 class FakeClock {
   public:
-    [[nodiscard]] auto tick() const -> std::int64_t { return nowMs_; }
-    void advance(std::int64_t deltaMs) { nowMs_ += deltaMs; }
+    // Atomic: the io thread ticks while the test thread advances, so the
+    // harness adds no data race of its own.
+    [[nodiscard]] auto tick() const -> std::int64_t {
+        return nowMs_.load(std::memory_order_relaxed);
+    }
+    void advance(std::int64_t deltaMs) {
+        nowMs_.store(nowMs_.load(std::memory_order_relaxed) + deltaMs,
+                     std::memory_order_relaxed);
+    }
 
   private:
-    std::int64_t nowMs_ = kBaseMs;
+    // Atomic: the io thread ticks while the test thread advances.
+    std::atomic<std::int64_t> nowMs_{kBaseMs};
 };
 
 // A sync WebSocket client over TLS with a bearer token. Sync SSL calls need
@@ -215,11 +224,13 @@ class WsFixture {
   private:
     class CountingSink final : public server::ProtocolSink {
       public:
-        int drops = 0;
+        std::atomic<int> drops{0};
         void onEnvelope(const std::string & /*fromUser*/,
                         const herald::Envelope & /*envelope*/,
                         std::int64_t /*deviceId*/) override {}
-        void onSocketDrop(const std::string & /*user*/) override { ++drops; }
+        void onSocketDrop(const std::string & /*user*/) override {
+            drops.fetch_add(1, std::memory_order_relaxed);
+        }
     };
 
     std::pair<std::string, std::string> paths_;
