@@ -785,11 +785,7 @@ TEST(Messaging, AckWithNonKeyConversationDropped) {
     WsClient alice("token-alice", fixture.port());
     WsClient bob("token-bob", fixture.port());
 
-    // Two deliveries so each of the two acks below spends its own receipt
-    // grant: a receipt without a grant closes the session 4002 before the
-    // sink could drop it for the non-key body.
     sendAndExpect(alice, &bob, "m1", "bob", "one");
-    sendAndExpect(alice, &bob, "m2", "bob", "two");
 
     // A bare username names no conversation: acks and syncs carry the
     // canonical conversation key, anything else is dropped whole.
@@ -816,10 +812,7 @@ TEST(Messaging, ReceiptsNeverRegress) {
     WsClient alice("token-alice", fixture.port());
     WsClient bob("token-bob", fixture.port());
 
-    // Two deliveries so each of the two acks below spends its own receipt
-    // grant (a receipt without a grant closes the session 4002).
     sendAndExpect(alice, &bob, "m1", "bob", "one");
-    sendAndExpect(alice, &bob, "m2", "bob", "two");
 
     const auto conversation = server::conversationKey("alice", "bob");
     bob.sendText(herald::serialize(
