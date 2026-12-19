@@ -114,9 +114,11 @@ class WsClient {
         return static_cast<int>(stream_->reason().code);
     }
 
-    auto close(unsigned short code) -> void {
+    auto close(unsigned short code, const std::string &reason = "") -> void {
         boost::system::error_code ignored;
-        stream_->close(websocket::close_reason(code), ignored);
+        stream_->close(websocket::close_reason(
+                           static_cast<websocket::close_code>(code), reason),
+                       ignored);
     }
 
   private:
@@ -221,6 +223,51 @@ auto wireType(const std::string &wire) -> std::string {
     }
     return parsed.envelope->type;
 }
+
+// Log sink capture that a test thread may poll while the io thread emits
+// lines: the sink lambda locks a mutex, so concurrent push/read is safe
+// (no data race in the harness itself).
+class LogCapture {
+  public:
+    LogCapture() {
+        server::setLogSink([this](const std::string &line) -> void {
+            const std::scoped_lock lock(mutex_);
+            lines_.push_back(line);
+        });
+    }
+    ~LogCapture() { server::setLogSink(nullptr); }
+    LogCapture(const LogCapture &) = delete;
+    auto operator=(const LogCapture &) -> LogCapture & = delete;
+
+    // The "ws_closed" lines captured so far.
+    auto closedLines() -> std::vector<std::string> {
+        const std::scoped_lock lock(mutex_);
+        std::vector<std::string> closed;
+        for (const auto &line : lines_) {
+            if (line.rfind("ws_closed ", 0) == 0) {
+                closed.push_back(line);
+            }
+        }
+        return closed;
+    }
+
+    // Polls until at least one ws_closed line shows up (the drop runs on
+    // the io thread; the idle quantum bounds the wait).
+    auto awaitClosedLine() -> std::vector<std::string> {
+        for (int i = 0; i < kDropPollLimit; ++i) {
+            auto closed = closedLines();
+            if (!closed.empty()) {
+                return closed;
+            }
+            std::this_thread::sleep_for(kDropPollQuantum);
+        }
+        return closedLines();
+    }
+
+  private:
+    std::mutex mutex_;
+    std::vector<std::string> lines_;
+};
 
 } // namespace
 
@@ -466,4 +513,64 @@ TEST(Ws, SocketDropNotifiesSink) {
         ++attempts;
     }
     EXPECT_GT(fixture.dropCount(), 0);
+}
+
+// Every session end must log one ws_closed line with the close codes and
+// reasons the server sent and received, and how the handshake ended.
+TEST(Ws, CloseCodesLoggedOnServerInitiatedHandshake) {
+    WsFixture fixture("log-close");
+    registerDeviceToken(fixture.store(), "anna", "token-anna");
+    WsClient anna("token-anna", fixture.port());
+    static_cast<void>(anna.receive());
+
+    LogCapture capture;
+    const auto hello = herald::Envelope{
+        herald::kCurrentVersion,
+        std::string(herald::kTypeSessionHello),
+        "h",
+        kBaseMs,
+        herald::SessionHello{"bob", "device"}.toBody(),
+    };
+    anna.sendText(herald::serialize(hello));
+    static_cast<void>(anna.receive()); // the hello_mismatch error
+    // Send the client's own close frame without reading the server's: a
+    // client that already consumed the peer's close frame sends no echo
+    // (beast goes straight to teardown), while this one completes the
+    // handshake with its own code and reason.
+    anna.close(server::kWsCloseNormal, "bye");
+
+    const auto closed = capture.awaitClosedLine();
+    ASSERT_EQ(closed.size(), 1U) << "one log line per session end";
+    EXPECT_NE(closed.front().find("user=anna"), std::string::npos)
+        << closed.front();
+    EXPECT_NE(closed.front().find("sent=4003"), std::string::npos)
+        << closed.front();
+    EXPECT_NE(closed.front().find("recv=1000"), std::string::npos)
+        << closed.front();
+    EXPECT_NE(closed.front().find("bye"), std::string::npos) << closed.front();
+    EXPECT_NE(closed.front().find("end=completed"), std::string::npos)
+        << closed.front();
+}
+
+TEST(Ws, CloseCodesLoggedOnAbruptDrop) {
+    WsFixture fixture("log-drop");
+    registerDeviceToken(fixture.store(), "anna", "token-anna");
+    LogCapture capture;
+    {
+        WsClient anna("token-anna", fixture.port());
+        static_cast<void>(anna.receive());
+        // Destroying the client tears the socket down: no close frames
+        // travel in either direction.
+    }
+
+    const auto closed = capture.awaitClosedLine();
+    ASSERT_EQ(closed.size(), 1U) << "one log line per session end";
+    EXPECT_NE(closed.front().find("user=anna"), std::string::npos)
+        << closed.front();
+    EXPECT_NE(closed.front().find("sent=-/-"), std::string::npos)
+        << closed.front();
+    EXPECT_NE(closed.front().find("recv=-/-"), std::string::npos)
+        << closed.front();
+    EXPECT_NE(closed.front().find("end=dropped"), std::string::npos)
+        << closed.front();
 }
