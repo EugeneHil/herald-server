@@ -13,7 +13,7 @@
 
 ---
 
-Signaling and messaging server of **Herald**, the private communication application in the [Guardian](https://github.com/EugeneHil/guardian-macos) ecosystem. It supports 1:1 messaging, audio/video calls and file transfer. C++17; runs on a Windows VPS (product) and macOS (development). Uses [herald-core](https://github.com/EugeneHil/herald-core) as a submodule pinned to a tag for the protocol, the call state machine and hashing.
+Signaling and messaging server of **Herald**, the private communication application in the [Guardian](https://github.com/EugeneHil/guardian-macos) ecosystem. It supports 1:1 messaging, audio/video calls and file transfer. C++17; runs on a Windows VPS (product) and macOS (development). Uses [herald-core](https://github.com/EugeneHil/herald-core) as a submodule pinned to herald-core `develop` for the protocol, the call state machine and hashing.
 
 Design: `docs/superpowers/specs/2026-10-25-herald-design.md` in the [herald-apple](https://github.com/EugeneHil/herald-apple) repository. Deployment runbook: [docs/deploy.md](docs/deploy.md).
 
@@ -77,7 +77,7 @@ Unknown keys - top level or inside `limits` - are rejected with an error naming 
 - **Linux** is a development-only preset (`linux`), not a product platform.
 - **Sanitizers (macOS):** `cmake --preset asan && cmake --build --preset asan && ctest --preset asan` (AddressSanitizer) and the same with the `tsan` preset (ThreadSanitizer) - Debug builds of the server and its suites against the Homebrew dependencies. A lifetime error (use-after-free, use-after-destroy) or a data race fails the offending test with a report naming the access. Apple clang and Homebrew LLVM both work; the test presets symbolize reports through Homebrew LLVM's `llvm-symbolizer` (frames stay unsymbolized when it is not installed).
 - **One command:** `scripts/ci-local.sh [preset]` - build, tests, clang-format, clang-tidy, llvm-cov coverage report (macOS).
-- **Submodule:** `git submodule update --init --recursive` after clone; the pin is a `herald-core` release tag (`v0.1.0`).
+- **Submodule:** `git submodule update --init --recursive` after clone (`external/herald-core` pinned to a herald-core `develop` commit, not to a tag; the next tag is the owner's release decision).
 
 CI (`.github/workflows/ci.yml`) builds and tests both platforms, gates llvm-cov line coverage of the server sources at >= 80 %, and runs the lint checks; gitleaks scans every push and pull request.
 

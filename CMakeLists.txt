@@ -9,9 +9,10 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# The shared core comes in as a submodule pinned to a tag. Adding it first
-# means the warning flags below (set at this directory scope) do not reach
-# core's own targets - they carry their own warnings-as-errors settings.
+# The shared core comes in as a submodule pinned to a herald-core develop
+# commit. Adding it first means the warning flags below (set at this
+# directory scope) do not reach core's own targets - they carry their own
+# warnings-as-errors settings.
 # The submodule also provides gtest/gtest_main (FetchContent, ADR-0002) and
 # nlohmann_json, which herald_core links PUBLIC, so the server reuses them
 # without a second copy in vcpkg.json.

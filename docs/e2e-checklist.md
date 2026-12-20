@@ -39,7 +39,7 @@ runs.
 ## Item 7 - File via server
 
 - [ ] With the iPhone app closed, the Mac's file upload shows
-      `PUT /api/v1/files 200`; the digest returned by the server matches
+      `PUT /api/v1/files 201`; the digest returned by the server matches
       the sender's SHA-256.
 - [ ] On the iPhone's reconnect the download shows
       `GET /api/v1/files/{id} 200` and the file opens, digest-verified.
