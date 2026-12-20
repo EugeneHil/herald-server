@@ -144,9 +144,8 @@ class WsClient {
 
     // Reads one message; empty result = the peer closed the connection or
     // nothing arrived within `timeout`.
-    auto receive(
-        std::chrono::milliseconds timeout =
-            std::chrono::milliseconds(kReceiveTimeout)) -> std::string {
+    auto receive(std::chrono::milliseconds timeout = std::chrono::milliseconds(
+                     kReceiveTimeout)) -> std::string {
         beast::flat_buffer buffer;
         boost::system::error_code readError;
         bool timedOut = false;
