@@ -64,6 +64,23 @@ constexpr auto kDropPollQuantum = std::chrono::milliseconds(10);
 // receive timeout is not enough - asio SSL synchronous reads spin on
 // EAGAIN and ignore it - so reads are asynchronous with a steady_timer.
 constexpr auto kReceiveTimeout = std::chrono::seconds(5);
+// The ack-storm pong budget. The storm's pong waits behind the server's
+// serial drain of the backlog: the session reads and handles envelopes
+// strictly in order, every receipt is its own durable SQLite commit, and
+// receipts are forwarded to the peer only - so the storm client cannot
+// observe the drain's progress and its pong deadline has to cover the
+// whole drain (2 * kAckStormMessages commits). The kReceiveTimeout guard
+// is sized for one message exchange, not for thousands of commits on a
+// runner with slow storage: the one CI failure of this suite was exactly
+// this guard firing mid-drain (an empty read after 5 s, no rate-limit
+// close - the receipts fit their grants). Give the storm pong its own
+// storm-scaled budget instead of relaxing the guard everywhere: 40 ms
+// per receipt (25 durable commits/s, an order of magnitude slower than
+// the slowest runner observed) on top of the plain receive timeout.
+constexpr auto kStormReceiptBudget = std::chrono::milliseconds(40);
+constexpr auto kStormPongTimeout =
+    (std::chrono::milliseconds(kReceiveTimeout) +
+     2 * kStormReceiptBudget * kAckStormMessages);
 
 // The database path for a test, with any previous files removed first (the
 // fixture's Store must open a fresh file; deleting it after opening would
@@ -126,13 +143,15 @@ class WsClient {
     }
 
     // Reads one message; empty result = the peer closed the connection or
-    // nothing arrived within kReceiveTimeout.
-    auto receive() -> std::string {
+    // nothing arrived within `timeout`.
+    auto receive(
+        std::chrono::milliseconds timeout =
+            std::chrono::milliseconds(kReceiveTimeout)) -> std::string {
         beast::flat_buffer buffer;
         boost::system::error_code readError;
         bool timedOut = false;
         asio::steady_timer timer{io_};
-        timer.expires_after(kReceiveTimeout);
+        timer.expires_after(timeout);
         stream_->async_read(
             buffer,
             [&timer, &readError](boost::system::error_code errorCode,
@@ -726,11 +745,15 @@ auto errorCode(const std::string &wire) -> std::string {
 }
 
 // Sends one session.ping and expects the pong: the proof that the session
-// is still open and has handled everything sent before the ping.
-auto expectPong(WsClient &client) -> void {
+// is still open and has handled everything sent before the ping. The
+// deadline defaults to the plain receive guard; callers whose pong waits
+// behind a backlog the server must drain first pass a larger budget.
+auto expectPong(WsClient &client,
+                std::chrono::milliseconds pongTimeout =
+                    std::chrono::milliseconds(kReceiveTimeout)) -> void {
     client.sendText(herald::serialize(
         envelope(herald::kTypeSessionPing, nlohmann::json::object())));
-    EXPECT_EQ(wireType(client.receive()),
+    EXPECT_EQ(wireType(client.receive(pongTimeout)),
               std::string(herald::kTypeSessionPong));
 }
 
@@ -782,8 +805,10 @@ auto expectBacklogAckStormNotRateLimited(const std::string &name,
         anna.sendText(readFirst ? read : delivered);
         anna.sendText(readFirst ? delivered : read);
     }
-    // The session must still be open: a ping is answered with a pong.
-    expectPong(anna);
+    // The session must still be open: a ping is answered with a pong. The
+    // pong waits behind the storm's drain, so it gets the storm-scaled
+    // budget (see kStormPongTimeout), not the plain guard.
+    expectPong(anna, kStormPongTimeout);
 }
 
 TEST(Ws, AckStormFromBacklogIsNotRateLimited) {
