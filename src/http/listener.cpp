@@ -398,7 +398,7 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
     std::string body_;
     std::vector<char> bodyChunk_;
     std::vector<char> uploadChunk_;
-    std::chrono::steady_clock::time_point uploadStarted_{};
+    std::chrono::steady_clock::time_point uploadStarted_;
     std::unique_ptr<Writer> uploadWriter_;
     std::string uploadId_;
     std::string uploadOwner_;
