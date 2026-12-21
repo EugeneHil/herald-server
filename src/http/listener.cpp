@@ -245,22 +245,23 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
     // 507), then stream the body chunk-by-chunk into the FileStore with an
     // on-the-fly digest, then record the row and answer 201.
     void startUpload() {
+        uploadStarted_ = std::chrono::steady_clock::now();
         const auto device = authenticateBearer(*uploadHooks_->store, request_);
         if (!device.has_value()) {
-            respond(unauthorized(), version_);
+            respondLogged(unauthorized());
             return;
         }
         const auto error = checkUploadHeaders(
             *uploadHooks_->store, uploadHooks_->limits, device->user, request_);
         if (error.has_value()) {
-            respond(*error, version_);
+            respondLogged(*error);
             return;
         }
         uploadOwner_ = device->user;
         uploadId_ = randomHex(kUploadIdBytes);
         uploadWriter_ = uploadHooks_->files->beginWrite(uploadId_);
         if (uploadWriter_ == nullptr) {
-            respond(internalError(), version_);
+            respondLogged(internalError());
             return;
         }
         // A client that declares a small Content-Length and streams more is
@@ -308,13 +309,27 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
         const auto bytes = static_cast<std::int64_t>(uploadWriter_->bytesFed());
         uploadWriter_.reset();
         if (sha256Hex.empty()) {
-            respond(internalError(), version_);
+            respondLogged(internalError());
             return;
         }
-        respond(finishUpload(*uploadHooks_->store, uploadOwner_,
-                             *uploadHooks_->files, uploadId_, bytes, sha256Hex,
-                             uploadHooks_->nowMs()),
-                version_);
+        respondLogged(finishUpload(*uploadHooks_->store, uploadOwner_,
+                                   *uploadHooks_->files, uploadId_, bytes,
+                                   sha256Hex, uploadHooks_->nowMs()));
+    }
+
+    // The streaming upload answers outside onFullRequest, which logs every
+    // routed request, so each answered upload logs its own request line -
+    // the header-level rejections (401/411/413/507) and the final 201 (the
+    // checklist rows take their `PUT /api/v1/files <status>` evidence from
+    // the log). Dropped connections stay unlogged, like everywhere else.
+    void respondLogged(const HttpResponse &response) {
+        const auto durationMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - uploadStarted_)
+                .count();
+        logRequest(request_.address, request_.method, request_.target,
+                   response.status, durationMs);
+        respond(response, version_);
     }
 
     void respond(const HttpResponse &response, unsigned httpVersion) {
@@ -383,6 +398,7 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
     std::string body_;
     std::vector<char> bodyChunk_;
     std::vector<char> uploadChunk_;
+    std::chrono::steady_clock::time_point uploadStarted_{};
     std::unique_ptr<Writer> uploadWriter_;
     std::string uploadId_;
     std::string uploadOwner_;

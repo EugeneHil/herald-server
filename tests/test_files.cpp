@@ -3,6 +3,7 @@
 // an ephemeral certificate (sync Beast client helpers in this file); the
 // store, the cleanup and the file.offer cap are driven directly. The
 // injected clock drives the TTL semantics, so no test sleeps.
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -36,6 +37,7 @@
 #include "server/file_store.hpp"
 #include "server/http.hpp"
 #include "server/hub.hpp"
+#include "server/log.hpp"
 #include "server/ws_session.hpp"
 #include "util/test_cert.hpp"
 
@@ -477,6 +479,42 @@ auto patternedPayload(std::size_t size) -> std::string {
 } // namespace
 
 // --- upload/download surface ---
+
+// The runbook and both checklists take the upload evidence from the server
+// log (`PUT /api/v1/files 201`); the streaming upload path answers outside
+// onFullRequest, so it must log its own request lines - the header-level
+// rejections and the final 201 - exactly like every routed request.
+TEST(Files, UploadLogsRequestLine) {
+    HttpFixture fixture("upload-log");
+    registerToken(fixture.store(), "anna", "token-anna");
+    std::vector<std::string> lines;
+    server::setLogSink(
+        [&lines](const std::string &line) -> void { lines.push_back(line); });
+
+    const auto rejected =
+        httpsRequest("127.0.0.1", fixture.port(), "PUT", "/api/v1/files", "x");
+    ASSERT_EQ(rejected.status, 401) << rejected.body;
+    const auto uploaded =
+        httpsRequest("127.0.0.1", fixture.port(), "PUT", "/api/v1/files",
+                     std::string("payload"), "Bearer token-anna");
+    ASSERT_EQ(uploaded.status, 201) << uploaded.body;
+    server::setLogSink(nullptr);
+
+    std::string joined;
+    for (const auto &line : lines) {
+        joined += "[" + line + "]";
+    }
+    const auto hasLine = [&lines](const std::string &prefix) -> bool {
+        return std::any_of(lines.begin(), lines.end(),
+                           [&prefix](const std::string &line) -> bool {
+                               return line.rfind(prefix, 0) == 0;
+                           });
+    };
+    EXPECT_TRUE(hasLine("127.0.0.1 PUT /api/v1/files 401 "))
+        << "the unauthenticated upload is logged: lines=[" << joined << "]";
+    EXPECT_TRUE(hasLine("127.0.0.1 PUT /api/v1/files 201 "))
+        << "the completed upload is logged: lines=[" << joined << "]";
+}
 
 TEST(Files, UploadDownloadRoundtrip) {
     HttpFixture fixture("roundtrip");
