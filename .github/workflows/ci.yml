@@ -55,6 +55,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --preset windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test Windows deployment orchestration
+        run: .\scripts\test-deploy.ps1
 
   macos:
     runs-on: macos-latest

@@ -144,24 +144,17 @@ void writeCertificateFile(const std::string &path, X509 *certificate) {
     }
 }
 
-void writeKeyFile(const std::string &path, EVP_PKEY *key) {
-    FILE *file = openForWrite(path);
-    if (file == nullptr) {
-        throw std::runtime_error("cert: cannot write " + path);
-    }
-    const bool written = PEM_write_PrivateKey(file, key, nullptr, nullptr, 0,
-                                              nullptr, nullptr) == 1;
-    static_cast<void>(std::fclose(file));
-    if (!written) {
-        throw std::runtime_error("cert: cannot write " + path);
-    }
-}
-
 #ifdef _WIN32
-// One allowed WinAPI use (Plan 3 Task 10): rewrite the key file's DACL to
-// its owner alone - the Windows equivalent of POSIX 0600. The service runs
-// as LocalSystem, which bypasses the DACL and keeps access.
-void restrictKeyToOwner(const std::string &path) {
+// The owner controls the key, and LocalSystem needs read access to serve TLS.
+// Protect the DACL so that NTFS cannot add permissions inherited from the
+// directory containing the key.
+void restrictKeyAccess(const std::string &path) {
+    alignas(DWORD) std::array<BYTE, SECURITY_MAX_SID_SIZE> systemSid{};
+    DWORD systemSidSize = static_cast<DWORD>(systemSid.size());
+    if (!CreateWellKnownSid(WinLocalSystemSid, nullptr, systemSid.data(),
+                            &systemSidSize)) {
+        throw std::runtime_error("cert: cannot resolve the LocalSystem SID");
+    }
     const std::wstring widePath = std::filesystem::path(path).wstring();
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     PSID owner = nullptr;
@@ -170,20 +163,30 @@ void restrictKeyToOwner(const std::string &path) {
                               nullptr, nullptr, &descriptor) != ERROR_SUCCESS) {
         throw std::runtime_error("cert: cannot read the key owner of " + path);
     }
-    EXPLICIT_ACCESSW entry{};
-    entry.grfAccessPermissions = GENERIC_ALL;
-    entry.grfAccessMode = SET_ACCESS;
-    entry.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
-    entry.Trustee.TrusteeType = TRUSTEE_IS_USER;
-    entry.Trustee.ptstrName = reinterpret_cast<LPWSTR>(owner);
+    std::array<EXPLICIT_ACCESSW, 2> entries{};
+    auto &ownerEntry = entries.front();
+    ownerEntry.grfAccessPermissions = GENERIC_ALL;
+    ownerEntry.grfAccessMode = SET_ACCESS;
+    ownerEntry.grfInheritance = NO_INHERITANCE;
+    ownerEntry.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    ownerEntry.Trustee.ptstrName = reinterpret_cast<LPWSTR>(owner);
+    auto &systemEntry = entries.back();
+    systemEntry = ownerEntry;
+    systemEntry.grfAccessPermissions = GENERIC_READ;
+    systemEntry.Trustee.ptstrName = reinterpret_cast<LPWSTR>(systemSid.data());
+    const ULONG entryCount = EqualSid(owner, systemSid.data()) != FALSE
+                                 ? 1UL
+                                 : static_cast<ULONG>(entries.size());
     PACL newAcl = nullptr;
-    if (SetEntriesInAclW(1, &entry, nullptr, &newAcl) != ERROR_SUCCESS) {
+    if (SetEntriesInAclW(entryCount, entries.data(), nullptr, &newAcl) !=
+        ERROR_SUCCESS) {
         LocalFree(descriptor);
         throw std::runtime_error("cert: cannot build the key DACL of " + path);
     }
     const DWORD applied = SetNamedSecurityInfoW(
         const_cast<LPWSTR>(widePath.c_str()), SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION, nullptr, nullptr, newAcl, nullptr);
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, newAcl, nullptr);
     LocalFree(newAcl);
     LocalFree(descriptor);
     if (applied != ERROR_SUCCESS) {
@@ -198,7 +201,7 @@ auto setWorldReadable(const std::string & /*path*/) -> void {}
 #else
 
 // The POSIX 0600 counterpart of the Windows DACL rewrite above.
-void restrictKeyToOwner(const std::string &path) {
+void restrictKeyAccess(const std::string &path) {
     if (::chmod(path.c_str(), kOwnerOnlyMode) != 0) {
         throw std::runtime_error("cert: cannot restrict the key mode of " +
                                  path);
@@ -213,6 +216,21 @@ void setWorldReadable(const std::string &path) {
 }
 
 #endif
+
+void writeKeyFile(const std::string &path, EVP_PKEY *key) {
+    const std::unique_ptr<FILE, decltype(&std::fclose)> file(openForWrite(path),
+                                                             std::fclose);
+    if (file == nullptr) {
+        throw std::runtime_error("cert: cannot write " + path);
+    }
+    // Apply permissions while the file is still empty. Never write the
+    // private key if restricting access fails.
+    restrictKeyAccess(path);
+    if (PEM_write_PrivateKey(file.get(), key, nullptr, nullptr, 0, nullptr,
+                             nullptr) != 1) {
+        throw std::runtime_error("cert: cannot write " + path);
+    }
+}
 
 } // namespace
 
@@ -230,7 +248,6 @@ auto generateSelfSignedCert(const std::string &outDir) -> GeneratedCertPaths {
     const std::string keyPath = (fs::path(outDir) / kKeyFileName).string();
     writeCertificateFile(certPath, certificate.get());
     writeKeyFile(keyPath, key.get());
-    restrictKeyToOwner(keyPath);
     setWorldReadable(certPath);
     return {certPath, keyPath};
 }
