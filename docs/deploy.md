@@ -303,3 +303,48 @@ attempted versions. A failed or interrupted deployment blocks retrying that
 version until reviewed, avoiding repeated service interruption. Inspect the
 scheduled task result and `HeraldReleaseUpdate` Application log events before
 clearing the attempted version. A newer stable release may be applied.
+
+## 13. Pre-device acceptance exercises
+
+The acceptance scripts use synthetic users and a separate loopback database.
+Run the following from elevated PowerShell on the Windows VPS with the
+packaged executable and DLLs available. Use a new protected evidence directory
+for each exercise.
+
+```powershell
+$binary = 'C:\herald\releases\<release>\herald-server.exe'
+$evidence = 'C:\herald\ops\acceptance-audit\<run>'
+python -B scripts/acceptance/audit.py e2e --binary $binary --output "$evidence\e2e"
+python -B scripts/acceptance/recovery.py --binary $binary --output "$evidence\recovery" --nssm 'C:\Program Files\nssm\nssm.exe' --turn-directory C:\herald-turn
+python -B scripts/acceptance/production-turn-tcp.py --config C:\herald\config.json --client C:\herald-turn\turnutils_uclient.exe
+```
+
+The recovery drill creates two temporary NSSM services and removes them after
+testing. The TURN instance uses loopback, a temporary authentication secret,
+TCP-only listening and relay ports 49300–49339. Ensure those relay ports and
+the temporary service names are available before running the drill.
+
+Start the 48-hour soak with a new output directory. Copies of the runner and
+verifier are protected by Administrators/SYSTEM ACLs and run under SYSTEM.
+The scheduled verifier checks every 15 minutes and records the final outcome
+in `soak-verification.json`. The optional `-Handoff` parameter appends the
+verified outcome to an existing local Markdown report.
+
+```powershell
+.\scripts\acceptance\start-soak.ps1 -Python (Get-Command python).Source -Binary $binary -Output "$evidence\soak"
+Get-ScheduledTask HeraldAcceptanceSoak, HeraldAcceptanceSoakVerify
+Get-Content "$evidence\soak\soak-samples.jsonl" -Tail 1
+```
+
+For Apple-device acceptance, start diagnostic collection with an immediate
+snapshot followed by five-minute samples for eight hours. Stop it after the
+session to collect a final snapshot. Reports include service and process state,
+monitor metrics, database sizes, normalized HTTP outcomes and TURN severity
+counts. They are stored in the protected output directory.
+
+```powershell
+.\scripts\acceptance\device-diagnostics.ps1 -Output "$evidence\diagnostics"
+.\scripts\acceptance\device-diagnostics.ps1 -Output "$evidence\diagnostics" -Stop
+```
+
+See [PHASE-B-HANDOFF.md](PHASE-B-HANDOFF.md) for the recorded VPS results.

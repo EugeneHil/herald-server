@@ -69,6 +69,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B scripts/smoke-server.py build/windows/Release/herald-server.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/acceptance/audit.py e2e --binary build/windows/Release/herald-server.exe --output "$env:RUNNER_TEMP\herald-acceptance"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   macos:
     runs-on: macos-latest
