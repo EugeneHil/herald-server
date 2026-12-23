@@ -2,14 +2,11 @@
 
 Manual deploy (design spec 8, applied cut #1: tag-triggered CI deploy stays
 roadmap). The VPS is a Windows Server machine that runs the **HeraldServer**
-signaling Windows service (this repo) plus **coturn** (TURN relay). In v0.1
-coturn is started by hand from an open RDP/SSH session per the TURN runbook
+signaling Windows service (this repo) plus **coturn** (TURN relay). Configure
+coturn initially using the TURN runbook
 ([docs/turn-setup.md](https://github.com/EugeneHil/herald-apple/blob/develop/docs/turn-setup.md)
-in the herald-apple repo); it is not registered as a Windows service yet, so
-it dies with that session - keeping the session open is part of running the
-scenario. Registering coturn as a proper service (spec 8's "server and TURN
-registered as Windows services") stays roadmap. Nothing in this runbook
-auto-touches the VPS - the steps are executed together with the owner.
+in the herald-apple repo), then register it as the `HeraldTurn` service using
+section 9. Both services start automatically and operate independently of RDP.
 
 ## 1. Prerequisites
 
@@ -112,9 +109,9 @@ updates the service through NSSM (command line
 direct registrations and preserves existing NSSM settings such as redirected
 output. The Service Control Manager restarts the service after crashes
 (5 s / 30 s / 60 s, counter reset daily). The script starts the service and
-waits for `RUNNING`. Re-run it after every `git pull` + `git submodule update`
-to update. If configuration succeeds but the build fails, the existing service
-remains stopped and can be restarted after addressing the build error.
+waits for `RUNNING`. Use the staged update procedure in section 10 for an
+existing production installation: it keeps the running executable available
+while the replacement is built and tested.
 
 ## 6. Firewall
 
@@ -163,5 +160,97 @@ sc.exe stop HeraldServer
 ```
 
 (Capture the checklist log lines from this console while the scenario runs;
-`sc.exe start HeraldServer` afterwards.) Durable file logging stays roadmap
-(spec 8 cut #1).
+`sc.exe start HeraldServer` afterwards.) On the VPS, NSSM redirects stderr
+and stdout to `C:\herald\logs\server.log` with 10 MiB rotation on restart.
+Online rotation was disabled after a service-stop hang. The log directory
+is restricted to Administrators and SYSTEM.
+
+## 9. TURN service
+
+Configure the relay once using the upstream runbook. Preserve `turnserver.conf`
+and its existing secret. From an elevated PowerShell, with the console relay
+process stopped, register the installed binary and working directory:
+
+```powershell
+$nssm = "$env:ProgramFiles\nssm\nssm.exe"
+$turn = 'C:\herald-turn'
+icacls $turn /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+& $nssm install HeraldTurn "$turn\turnserver.exe"
+& $nssm set HeraldTurn AppDirectory $turn
+& $nssm set HeraldTurn AppParameters '-c turnserver.conf'
+& $nssm set HeraldTurn Start SERVICE_AUTO_START
+& $nssm set HeraldTurn AppExit Default Suicide
+& $nssm set HeraldTurn AppExit 0 Exit
+sc.exe failure HeraldTurn reset= 86400 actions= restart/5000/restart/30000/restart/60000
+Start-Service HeraldTurn
+Get-Service HeraldTurn
+Get-Process turnserver | Select-Object Id, SessionId
+```
+
+The coturn process must run in session 0. Check TCP and UDP port 3478 and run
+the authenticated relay test in the TURN runbook. Avoid rerunning console
+startup while the service is running.
+
+## 10. Staged updates and rollback
+
+The VPS keeps running releases under `C:\herald\releases` (Administrators and
+SYSTEM only). Build the new checkout separately from the active executable,
+then run the update script with the installed Python interpreter (standard
+library only). Use this procedure for schema-compatible updates.
+
+```powershell
+cmake --preset windows
+cmake --build --preset windows
+ctest --preset windows
+.\scripts\update-server.ps1 -ReleaseDirectory .\build\windows\Release -Python (Get-Command python).Source
+```
+
+The script copies the executable and DLLs to a new release directory, runs a
+loopback smoke test against an isolated database, verifies an online SQLite
+backup, switches the NSSM executable and checks the HTTPS response. If the
+switch or health check fails, it restores the prior executable and verifies
+health again. Existing releases stay available for rollback. Database schema
+migrations require a separately reviewed recovery procedure.
+
+## 11. Backups and health checks
+
+Run the installation script in elevated Windows PowerShell after the services
+are installed. It creates the protected directories, copies the scripts,
+and registers the two scheduled tasks. Trigger `HeraldBackup` once before the
+first monitor run.
+
+```powershell
+.\scripts\install-operations.ps1 -Python (Get-Command python).Source
+Start-ScheduledTask HeraldBackup
+```
+
+On the VPS, `HeraldBackup` runs daily at 03:00 under SYSTEM and uses
+`scripts/backup.py` to copy the WAL-mode database using SQLite's online
+backup API. It checks integrity, reopens the standalone snapshot and publishes
+it under `C:\herald\backups`. Snapshots are retained for manual recovery.
+The backup directory is restricted to Administrators and SYSTEM. These local
+snapshots cover the SQLite database. Uploaded file bytes and host configuration
+have their own recovery requirements.
+
+Test a snapshot by copying it into an isolated data directory, running
+`PRAGMA integrity_check` and opening it with `herald-server user list` and an
+isolated configuration. Avoid replacing the running database during a drill.
+
+`HeraldMonitor` runs every five minutes under SYSTEM. It checks both Windows
+services, the TLS certificate and expected unauthenticated HTTPS status, TCP
+TURN connectivity, a UDP STUN binding response, disk space (5 GiB minimum),
+and backup freshness (30 hours maximum). Failures appear as Application log
+events from `HeraldMonitor`, event ID 1001, and a nonzero task result.
+
+```powershell
+Get-Service HeraldServer, HeraldTurn
+Get-ScheduledTaskInfo HeraldBackup
+Get-ScheduledTaskInfo HeraldMonitor
+Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='HeraldMonitor'}
+```
+
+Run the smoke and load checks against an isolated temporary database:
+
+```powershell
+python -B scripts/smoke-server.py build/windows/Release/herald-server.exe --requests 2000
+```

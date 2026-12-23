@@ -131,12 +131,13 @@ class Router {
                                       const HttpRequest &request)
     -> std::optional<HttpResponse>;
 
-// The completion phase of PUT /api/v1/files: records the file row and
-// builds the 201 {"fileId","sha256","size"} response the client mirrors
-// into the message's FileMeta{transport:"server"}.
-[[nodiscard]] auto finishUpload(Store &store, const std::string &owner,
-                                FileStore &files, const std::string &fileId,
-                                std::int64_t size, const std::string &sha256Hex,
+// The completion phase of PUT /api/v1/files: rechecks the quota, records the
+// file row and builds the 201 {"fileId","sha256","size"} response the client
+// mirrors into the message's FileMeta{transport:"server"}.
+[[nodiscard]] auto finishUpload(Store &store, const Limits &limits,
+                                const std::string &owner, FileStore &files,
+                                const std::string &fileId, std::int64_t size,
+                                const std::string &sha256Hex,
                                 std::int64_t nowMs) -> HttpResponse;
 
 // POST /api/v1/calls/{callId}/report (Bearer, Plan 3 Task 9): stores the

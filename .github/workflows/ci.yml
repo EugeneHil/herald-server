@@ -56,7 +56,15 @@ jobs:
           ctest --preset windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test Windows deployment orchestration
-        run: .\scripts\test-deploy.ps1
+        run: |
+          .\scripts\test-deploy.ps1
+          .\scripts\test-switch-service.ps1
+          python -B scripts/test_backup.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/test_monitor.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/smoke-server.py build/windows/Release/herald-server.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   macos:
     runs-on: macos-latest

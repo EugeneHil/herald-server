@@ -312,9 +312,10 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
             respondLogged(internalError());
             return;
         }
-        respondLogged(finishUpload(*uploadHooks_->store, uploadOwner_,
-                                   *uploadHooks_->files, uploadId_, bytes,
-                                   sha256Hex, uploadHooks_->nowMs()));
+        respondLogged(finishUpload(*uploadHooks_->store, uploadHooks_->limits,
+                                   uploadOwner_, *uploadHooks_->files,
+                                   uploadId_, bytes, sha256Hex,
+                                   uploadHooks_->nowMs()));
     }
 
     // The streaming upload answers outside onFullRequest, which logs every
