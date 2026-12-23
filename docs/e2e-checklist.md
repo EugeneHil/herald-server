@@ -5,12 +5,9 @@ The server-side rows of the v0.1 acceptance scenario (design spec 10, items
 VPS owner verifies while the scenario runs. The full scenario runs before
 every release.
 
-Log evidence (items 1, 7, 9): the Windows service manager discards a
-service's stderr, so a service-mode run produces no readable request lines
-(docs/deploy.md section 8). Capture the request-line evidence from a
-console-mode run: `sc.exe stop HeraldServer`, then run the same command line
-(`herald-server.exe --config <path> run`) in a terminal while the scenario
-runs.
+Log evidence (items 1, 7, 9): the VPS NSSM service redirects stderr to
+`C:\herald\logs\server.log` (docs/deploy.md section 8). Use the matching
+request lines from that log while the scenario runs.
 
 ## Item 1 - Setup
 
@@ -50,8 +47,8 @@ runs.
 ## Item 8 - Server failure mid-call
 
 - [ ] Stopping the service (`sc.exe stop HeraldServer`) during a call does
-      not stop media: coturn runs as a separate process (started per the
-      TURN runbook, see docs/deploy.md) and keeps relaying.
+      not stop media: coturn runs as the separate `HeraldTurn` service
+      (see docs/deploy.md) and keeps relaying.
 - [ ] The hangup still completes via the peers' data channel while the
       signaling service is down.
 - [ ] After `sc.exe start HeraldServer` both apps reconnect on their backoff

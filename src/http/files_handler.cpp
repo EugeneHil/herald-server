@@ -22,6 +22,7 @@ constexpr int kStatusNotFound = 404;
 constexpr int kStatusLengthRequired = 411;
 constexpr int kStatusPayloadTooLarge = 413;
 constexpr int kStatusInsufficientStorage = 507;
+constexpr int kStatusInternalServerError = 500;
 constexpr std::size_t kUploadIdHexChars = 32;
 
 auto unauthorized() -> HttpResponse {
@@ -100,12 +101,21 @@ auto checkUploadHeaders(Store &store, const Limits &limits,
     return std::nullopt;
 }
 
-auto finishUpload(Store &store, const std::string &owner, FileStore &files,
-                  const std::string &fileId, std::int64_t size,
-                  const std::string &sha256Hex, std::int64_t nowMs)
-    -> HttpResponse {
-    store.addFile(
-        FileRow{fileId, owner, size, sha256Hex, nowMs, files.pathOf(fileId)});
+auto finishUpload(Store &store, const Limits &limits, const std::string &owner,
+                  FileStore &files, const std::string &fileId,
+                  std::int64_t size, const std::string &sha256Hex,
+                  std::int64_t nowMs) -> HttpResponse {
+    const auto result = store.addFile(
+        FileRow{fileId, owner, size, sha256Hex, nowMs, files.pathOf(fileId)},
+        limits.userQuotaBytes);
+    if (result != AddFileResult::Ok) {
+        files.remove(fileId);
+        if (result == AddFileResult::QuotaExceeded) {
+            return {kStatusInsufficientStorage,
+                    R"({"error":"quota_exceeded"})"};
+        }
+        return {kStatusInternalServerError, R"({"error":"internal_error"})"};
+    }
     return {kStatusCreated,
             nlohmann::json{
                 {"fileId", fileId},

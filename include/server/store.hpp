@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -60,6 +61,8 @@ struct FileRow {
     std::int64_t createdAt = 0; // epoch milliseconds
     std::string path;
 };
+
+enum class AddFileResult { Ok, QuotaExceeded, Error };
 
 // A stored end-of-call quality report row (migration v4): report_json is
 // the client's summary kept verbatim; the other columns are the server-side
@@ -177,8 +180,10 @@ class Store {
     // Records an uploaded file row (migration v3 table). The bytes live on
     // disk under the FileStore's directory; the row carries owner, size and
     // digest for the quota check, the download digest header and the TTL
-    // cleanup. SQL failures are ignored like in the other void methods.
-    void addFile(const FileRow &row);
+    // cleanup. Checks the quota atomically with the insert.
+    auto addFile(const FileRow &row,
+                 std::int64_t quota = std::numeric_limits<std::int64_t>::max())
+        -> AddFileResult;
 
     // The stored file row with this id; nullopt when unknown.
     [[nodiscard]] auto fileInfo(const std::string &fileId) const

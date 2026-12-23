@@ -637,6 +637,7 @@ constexpr int kBindFileSize = 3;
 constexpr int kBindFileSha256 = 4;
 constexpr int kBindFileCreatedAt = 5;
 constexpr int kBindFilePath = 6;
+constexpr int kBindFileQuota = 7;
 
 constexpr int kColReportCallId = 0;
 constexpr int kColReportFrom = 1;
@@ -660,17 +661,24 @@ auto readFileRow(const Statement &query) -> FileRow {
 
 } // namespace
 
-void Store::addFile(const FileRow &row) {
+auto Store::addFile(const FileRow &row, std::int64_t quota) -> AddFileResult {
     Statement insert(db_,
                      "INSERT INTO files (id, owner, size, sha256, created_at,"
-                     " path) VALUES (?, ?, ?, ?, ?, ?)");
+                     " path) SELECT ?1, ?2, ?3, ?4, ?5, ?6"
+                     " WHERE ?3 <= ?7 AND (SELECT COALESCE(SUM(size), 0)"
+                     " FROM files WHERE owner = ?2) <= ?7 - ?3");
     insert.bindText(kBindFileId, row.id);
     insert.bindText(kBindFileOwner, row.owner);
     insert.bindInt64(kBindFileSize, row.size);
     insert.bindText(kBindFileSha256, row.sha256);
     insert.bindInt64(kBindFileCreatedAt, row.createdAt);
     insert.bindText(kBindFilePath, row.path);
-    static_cast<void>(insert.run());
+    insert.bindInt64(kBindFileQuota, quota);
+    if (!insert.run()) {
+        return AddFileResult::Error;
+    }
+    return sqlite3_changes(db_) == 1 ? AddFileResult::Ok
+                                     : AddFileResult::QuotaExceeded;
 }
 
 auto Store::fileInfo(const std::string &fileId) const
