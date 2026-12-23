@@ -226,21 +226,36 @@ Start-ScheduledTask HeraldBackup
 
 On the VPS, `HeraldBackup` runs daily at 03:00 under SYSTEM and uses
 `scripts/backup.py` to copy the WAL-mode database using SQLite's online
-backup API. It checks integrity, reopens the standalone snapshot and publishes
-it under `C:\herald\backups`. Snapshots are retained for manual recovery.
-The backup directory is restricted to Administrators and SYSTEM. These local
-snapshots cover the SQLite database. Uploaded file bytes and host configuration
-have their own recovery requirements.
+backup API. It checks integrity, reopens the standalone snapshot and copies
+each committed upload, verifying its size and SHA-256 digest. Only a complete
+bundle (`herald.db` and `files/`) is published under `C:\herald\backups`.
+An upload removed by TTL cleanup during the backup can cause that attempt to
+fail. Retry the task and investigate persistent missing or corrupt uploads.
+Pre-update snapshots continue to cover the database alone. Backups are retained
+for manual recovery, so periodically review disk usage and archive old bundles.
+The backup directory is restricted to Administrators and SYSTEM. Host
+configuration, certificates and off-host copies have separate recovery
+requirements.
 
-Test a snapshot by copying it into an isolated data directory, running
-`PRAGMA integrity_check` and opening it with `herald-server user list` and an
-isolated configuration. Avoid replacing the running database during a drill.
+Restore a full bundle to a new, isolated data directory. The restore command
+verifies upload contents and relocates database file paths before publication.
+Open the restored database with `herald-server user list` and an isolated
+configuration to exercise recovery. Avoid replacing the running database
+during a drill.
+
+```powershell
+python -B scripts/backup.py C:\herald\backups\herald-<timestamp> C:\herald\restore-drill --restore
+```
 
 `HeraldMonitor` runs every five minutes under SYSTEM. It checks both Windows
 services, the TLS certificate and expected unauthenticated HTTPS status, TCP
 TURN connectivity, a UDP STUN binding response, disk space (5 GiB minimum),
-and backup freshness (30 hours maximum). Failures appear as Application log
-events from `HeraldMonitor`, event ID 1001, and a nonzero task result.
+and full backup freshness (30 hours maximum). The latest network and storage
+probe results are written atomically to `C:\herald\ops\metrics.json`, with TLS
+and TURN probe latency, disk free bytes, backup age and per-check status.
+Failures appear as Application log events from `HeraldMonitor`, event ID 1001,
+and a nonzero task result. Service failures are reported by the task before
+network probes run.
 
 ```powershell
 Get-Service HeraldServer, HeraldTurn
@@ -254,3 +269,27 @@ Run the smoke and load checks against an isolated temporary database:
 ```powershell
 python -B scripts/smoke-server.py build/windows/Release/herald-server.exe --requests 2000
 ```
+
+## 12. Release workflow
+
+The `release` workflow builds the pinned Windows toolchain dependencies, runs
+the native and operations tests, smoke-tests the packaged executable and
+publishes an immutable workflow artifact. A manual workflow dispatch exercises
+packaging without deploying. A version tag (`vX.Y.Z`) must identify a commit
+on `main` for automatic deployment.
+
+Deployment is disabled until the repository variable `HERALD_DEPLOY_ENABLED`
+is set to `true`. Before enabling it, configure the `herald-production`
+environment to allow protected release tags only. Use a dedicated Windows
+x64 self-hosted runner labelled `herald-production` with permission to execute
+the staged update script. Restrict its runner group to the trusted release
+workflow. Do not register a general-purpose or pull-request runner with
+production service privileges. Configure the runner's Python executable in
+its service environment and verify access to `C:\herald` and NSSM.
+
+Once enabled, a pushed release tag runs the staged update from the exact
+successful build artifact. The existing update script smoke-tests the release,
+takes a verified pre-update database snapshot, switches the NSSM service and
+rolls back the executable if HTTPS health fails. No server credentials are
+included in the artifact. Do not enable deployment until the protected runner
+and release environment are configured.

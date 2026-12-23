@@ -61,6 +61,8 @@ jobs:
           .\scripts\test-switch-service.ps1
           python -B scripts/test_backup.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/test_full_backup.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B scripts/test_monitor.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B scripts/smoke-server.py build/windows/Release/herald-server.exe

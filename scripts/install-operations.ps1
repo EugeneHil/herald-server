@@ -26,10 +26,10 @@ if (-not [System.Diagnostics.EventLog]::SourceExists('HeraldMonitor')) {
     New-EventLog -LogName Application -Source HeraldMonitor
 }
 $backupAction = New-ScheduledTaskAction -Execute $Python -WorkingDirectory $ops `
-    -Argument ('-I -B "{0}" "{1}" "{2}"' -f (Join-Path $ops 'backup.py'), $database, $backups)
+    -Argument ('-I -B "{0}" "{1}" "{2}" --include-files' -f (Join-Path $ops 'backup.py'), $database, $backups)
 $backupTrigger = New-ScheduledTaskTrigger -Daily -At 3am
 $backupSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable `
-    -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName HeraldBackup -Action $backupAction -Trigger $backupTrigger `
     -Settings $backupSettings -User SYSTEM -RunLevel Highest -Force | Out-Null
 

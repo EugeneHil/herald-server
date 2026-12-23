@@ -11,7 +11,8 @@ try {
             throw "Service $name is not running."
         }
     }
-    & $Python -I -B "$PSScriptRoot\monitor.py" $ConfigPath $BackupDirectory
+    & $Python -I -B "$PSScriptRoot\monitor.py" $ConfigPath $BackupDirectory `
+        --require-files --metrics (Join-Path $PSScriptRoot 'metrics.json')
     if ($LASTEXITCODE -ne 0) { throw 'Herald network or storage health check failed.' }
 } catch {
     Write-EventLog -LogName Application -Source HeraldMonitor -EventId 1001 `

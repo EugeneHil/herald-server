@@ -13,6 +13,7 @@ import socket
 import ssl
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -58,18 +59,21 @@ def run(binary: Path, requests: int):
             finally:
                 connection.close()
 
+        def wait_until_ready(process):
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    request('GET', '/api/v1/users', 401)
+                    return
+                except OSError:
+                    if process.poll() is not None or time.monotonic() > deadline:
+                        raise RuntimeError('Test server did not start')
+                    time.sleep(0.1)
+
         with (root / 'server.log').open('w') as log:
             process = subprocess.Popen(command + ['run'], stdout=log, stderr=log)
             try:
-                deadline = time.monotonic() + 10
-                while True:
-                    try:
-                        request('GET', '/api/v1/users', 401)
-                        break
-                    except OSError:
-                        if process.poll() is not None or time.monotonic() > deadline:
-                            raise RuntimeError('Test server did not start')
-                        time.sleep(0.1)
+                wait_until_ready(process)
                 tokens = {}
                 for user, code in invites.items():
                     payload = json.dumps({'code': code, 'username': user})
@@ -127,6 +131,29 @@ def run(binary: Path, requests: int):
                         samples = sorted(pool.map(probe, range(requests)))
                     print(f'{requests} requests, 16 workers, {requests / (time.monotonic() - start):.1f} req/s, '
                           f'p50 {statistics.median(samples):.1f} ms, p95 {samples[int(0.95 * (requests - 1))]:.1f} ms')
+                backup_script = Path(__file__).with_name('backup.py')
+                bundle = subprocess.check_output([sys.executable, '-I', '-B', str(backup_script),
+                                                  str(root / 'data' / 'herald.db'), str(root / 'backups'),
+                                                  '--include-files'], text=True).strip()
+                restored = root / 'restored'
+                subprocess.run([sys.executable, '-I', '-B', str(backup_script), bundle,
+                                str(restored), '--restore'], check=True, stdout=subprocess.DEVNULL)
+            finally:
+                process.terminate()
+                process.wait(timeout=10)
+
+        with socket.socket() as reservation:
+            reservation.bind(('127.0.0.1', 0))
+            port = reservation.getsockname()[1]
+        settings = json.loads(config.read_text())
+        settings.update({'dataDir': str(restored), 'port': port})
+        config.write_text(json.dumps(settings))
+        with (root / 'restore.log').open('w') as log:
+            process = subprocess.Popen(command + ['run'], stdout=log, stderr=log)
+            try:
+                wait_until_ready(process)
+                assert request('GET', '/api/v1/files/' + file['fileId'], 200, token=alice) == payload
+                print('Online full backup restored: authenticated file download passed')
             finally:
                 process.terminate()
                 process.wait(timeout=10)

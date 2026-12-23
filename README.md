@@ -90,7 +90,7 @@ Pinned for any future third-party client:
 
 ## Roadmap
 
-- Tag-triggered CI deploy (deploy is manual today - [docs/deploy.md](docs/deploy.md)).
+- Tag-triggered CI deployment is available when a protected production runner is configured ([docs/deploy.md](docs/deploy.md)).
 - Centralized log collection and off-host backups (the VPS runs local NSSM logs and verified SQLite backups).
 - Conversation-scoped presence (presence is per-user today).
 - Multi-device for one user (one live socket per device today).
