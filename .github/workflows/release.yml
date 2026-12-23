@@ -3,13 +3,16 @@ name: release
 on:
   push:
     tags: ['v*']
+  pull_request:
+    branches: [develop, main]
+    paths: ['.github/workflows/release.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: herald-release
+  group: herald-release-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
   cancel-in-progress: false
 
 jobs:
@@ -57,34 +60,36 @@ jobs:
           $release = New-Item -ItemType Directory -Path (Join-Path $package Release)
           Copy-Item build/windows/Release/herald-server.exe -Destination $release
           Get-ChildItem build/windows/Release -Filter '*.dll' -File | Copy-Item -Destination $release
-          Copy-Item scripts -Destination $package -Recurse
           python -B scripts/smoke-server.py (Join-Path $release herald-server.exe)
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s scripts -p 'test_*.py'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\scripts\test-deploy.ps1
           .\scripts\test-switch-service.ps1
+          Compress-Archive -Path (Join-Path $release '*') -DestinationPath herald-windows.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: herald-windows-${{ github.sha }}
-          path: package/
+          path: herald-windows.zip
           if-no-files-found: error
 
-  deploy:
-    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.HERALD_DEPLOY_ENABLED == 'true'
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: package
-    runs-on: [self-hosted, Windows, X64, herald-production]
-    environment: herald-production
-    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: herald-windows-${{ github.sha }}
-          path: ${{ runner.temp }}/herald-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Staged VPS deployment
+      - name: Publish verified Windows package
         env:
-          PACKAGE_DIR: ${{ runner.temp }}/herald-${{ github.run_id }}-${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $python = (Get-Command python -ErrorAction Stop).Source
-          & (Join-Path $env:PACKAGE_DIR 'scripts/update-server.ps1') `
-            -ReleaseDirectory (Join-Path $env:PACKAGE_DIR 'Release') -Python $python
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" herald-windows.zip --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" herald-windows.zip --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

@@ -65,6 +65,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B scripts/test_monitor.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/test_release_update.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B scripts/smoke-server.py build/windows/Release/herald-server.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

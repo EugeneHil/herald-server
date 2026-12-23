@@ -274,22 +274,32 @@ python -B scripts/smoke-server.py build/windows/Release/herald-server.exe --requ
 
 The `release` workflow builds the pinned Windows toolchain dependencies, runs
 the native and operations tests, smoke-tests the packaged executable and
-publishes an immutable workflow artifact. A manual workflow dispatch exercises
-packaging without deploying. A version tag (`vX.Y.Z`) must identify a commit
-on `main` for automatic deployment.
+publishes a workflow artifact. A manual workflow dispatch or a pull request
+changing the workflow exercises packaging without publishing. A version tag
+(`vX.Y.Z`) must identify a commit on `main` for the publish job, which attaches
+`herald-windows.zip` to the corresponding GitHub Release without overwriting
+existing assets. Only the owner should create release tags.
 
-Deployment is disabled until the repository variable `HERALD_DEPLOY_ENABLED`
-is set to `true`. Before enabling it, configure the `herald-production`
-environment to allow protected release tags only. Use a dedicated Windows
-x64 self-hosted runner labelled `herald-production` with permission to execute
-the staged update script. Restrict its runner group to the trusted release
-workflow. Do not register a general-purpose or pull-request runner with
-production service privileges. Configure the runner's Python executable in
-its service environment and verify access to `C:\herald` and NSSM.
+For automated updates on the VPS, install the local scheduled task with the
+last accepted release version (use the current release as the baseline):
 
-Once enabled, a pushed release tag runs the staged update from the exact
-successful build artifact. The existing update script smoke-tests the release,
-takes a verified pre-update database snapshot, switches the NSSM service and
-rolls back the executable if HTTPS health fails. No server credentials are
-included in the artifact. Do not enable deployment until the protected runner
-and release environment are configured.
+```powershell
+.\scripts\install-release-updates.ps1 -Python (Get-Command python).Source -InitialVersion v0.1.0
+Start-ScheduledTask HeraldReleaseUpdate
+```
+
+The task polls the public GitHub release feed every 15 minutes. It accepts a
+strictly newer stable release, verifies the asset size and GitHub's SHA-256
+digest, and extracts only the executable and DLLs into a protected temporary
+directory. A schema preflight opens a copy of the running database with the
+candidate executable and rejects migration changes that need a separate
+recovery plan. The existing update script smoke-tests the release, takes a
+verified pre-update database snapshot, switches the NSSM service and rolls
+back the executable if HTTPS health fails. The VPS needs no GitHub credentials
+or remote CI runner.
+
+The protected `C:\herald\ops\release-state.json` records the installed and
+attempted versions. A failed or interrupted deployment blocks retrying that
+version until reviewed, avoiding repeated service interruption. Inspect the
+scheduled task result and `HeraldReleaseUpdate` Application log events before
+clearing the attempted version. A newer stable release may be applied.
