@@ -62,7 +62,7 @@ struct FileRow {
     std::string path;
 };
 
-enum class AddFileResult { Ok, QuotaExceeded, Error };
+enum class AddFileResult : std::uint8_t { Ok, QuotaExceeded, Error };
 
 // A stored end-of-call quality report row (migration v4): report_json is
 // the client's summary kept verbatim; the other columns are the server-side
