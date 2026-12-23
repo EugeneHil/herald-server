@@ -572,6 +572,14 @@ auto Store::messagesAfter(const std::string &conversation,
     return messages;
 }
 
+auto Store::hasMessageAt(const std::string &conversation,
+                         std::int64_t seq) const -> bool {
+    Statement query(db_, "SELECT 1 FROM messages WHERE conv = ? AND seq = ?");
+    query.bindText(1, conversation);
+    query.bindInt64(2, seq);
+    return query.step();
+}
+
 auto Store::conversationsOf(const std::string &user) const
     -> std::vector<std::string> {
     Statement query(db_, "SELECT DISTINCT conv FROM messages"

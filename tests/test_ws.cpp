@@ -626,7 +626,7 @@ TEST(Ws, CloseCodesLoggedOnServerInitiatedHandshake) {
     // client that already consumed the peer's close frame sends no echo
     // (beast goes straight to teardown), while this one completes the
     // handshake with its own code and reason.
-    anna.close(server::kWsCloseNormal, "bye");
+    anna.close(server::kWsCloseNormal, "token-anna private message");
 
     const auto closed = capture.awaitClosedLine();
     ASSERT_EQ(closed.size(), 1U) << "one log line per session end";
@@ -636,7 +636,8 @@ TEST(Ws, CloseCodesLoggedOnServerInitiatedHandshake) {
         << closed.front();
     EXPECT_NE(closed.front().find("recv=1000"), std::string::npos)
         << closed.front();
-    EXPECT_NE(closed.front().find("bye"), std::string::npos) << closed.front();
+    EXPECT_EQ(closed.front().find("token-anna"), std::string::npos);
+    EXPECT_EQ(closed.front().find("private message"), std::string::npos);
     EXPECT_NE(closed.front().find("end=completed"), std::string::npos)
         << closed.front();
 }
@@ -947,4 +948,26 @@ TEST(Ws, MessageFloodStillCloses4002) {
     EXPECT_TRUE(sawRateLimited);
     static_cast<void>(anna.receive()); // the close frame
     EXPECT_EQ(anna.closeCode(), 4002);
+}
+
+TEST(Ws, IdleCloseHandshakeDeadlineDropsSilentPeer) {
+    server::Limits limits;
+    limits.idleTimeoutSec = static_cast<int>(kIdleTimeoutSec);
+    WsFixture fixture("idle-close-deadline", limits);
+    registerDeviceToken(fixture.store(), "anna", "token-anna");
+    WsClient anna("token-anna", fixture.port());
+    static_cast<void>(anna.receive());
+
+    fixture.clock().advance(kIdleAdvanceMs);
+    EXPECT_EQ(wireType(anna.receive()), std::string(herald::kTypeSessionError));
+    // The error write can reach the client before close() records its
+    // deadline on the io thread. Advance while polling to cover that race.
+    int attempts = 0;
+    while (fixture.dropCount() == 0 && attempts < kDropPollLimit) {
+        fixture.clock().advance(kSecondMs + server::kWsCloseHandshakeTimeoutMs);
+        std::this_thread::sleep_for(kDropPollQuantum);
+        ++attempts;
+    }
+    EXPECT_GT(fixture.dropCount(), 0);
+    EXPECT_FALSE(fixture.online("anna"));
 }

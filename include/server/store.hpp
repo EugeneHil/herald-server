@@ -151,6 +151,10 @@ class Store {
     [[nodiscard]] auto messageById(const std::string &msgId) const
         -> std::optional<herald::MessageRecord>;
 
+    // Whether this conversation already contains the acknowledged sequence.
+    [[nodiscard]] auto hasMessageAt(const std::string &conversation,
+                                    std::int64_t seq) const -> bool;
+
     // All messages of the conversation with seq > afterSeq, in seq order
     // (both directions - the conversation key covers the pair).
     [[nodiscard]] auto messagesAfter(const std::string &conversation,

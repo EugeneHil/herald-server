@@ -865,3 +865,45 @@ TEST(Messaging, SendToUnknownUserRejected) {
         server::conversationKey("alice", "ghost"), 0);
     EXPECT_TRUE(stored.empty());
 }
+
+TEST(Messaging, FutureReceiptCannotSuppressOfflineDelivery) {
+    MessagingFixture fixture("future-receipt");
+    registerToken(fixture.store(), "alice", "token-alice");
+    registerToken(fixture.store(), "bob", "token-bob");
+    const auto conversation = server::conversationKey("alice", "bob");
+    {
+        WsClient bob("token-bob", fixture.port());
+        bob.sendText(herald::serialize(
+            wireEnvelope(herald::kTypeMsgAckDelivered,
+                         herald::MsgAck{conversation, 1}.toBody())));
+        bob.sendText(herald::serialize(
+            wireEnvelope(herald::kTypeMsgAckRead,
+                         herald::MsgAck{conversation, 1}.toBody())));
+        static_cast<void>(drainUntilPong(bob));
+    }
+    const auto receipts =
+        fixture.store().receiptsOf(conversation, "bob", "alice");
+    EXPECT_EQ(receipts.first, 0);
+    EXPECT_EQ(receipts.second, 0);
+    WsClient alice("token-alice", fixture.port());
+    sendAndExpect(alice, nullptr, "m1", "bob", "one");
+    WsClient bob("token-bob", fixture.port());
+    EXPECT_EQ(deliverSeqs(drainUntilPong(bob)), (std::vector<std::int64_t>{1}));
+}
+
+TEST(Messaging, DuplicateIdFromUnrelatedUserIsNotAcknowledged) {
+    MessagingFixture fixture("duplicate-unrelated");
+    registerToken(fixture.store(), "alice", "token-alice");
+    registerToken(fixture.store(), "bob", "token-bob");
+    registerToken(fixture.store(), "carol", "token-carol");
+    WsClient alice("token-alice", fixture.port());
+    sendAndExpect(alice, nullptr, "m1", "bob", "one");
+    WsClient carol("token-carol", fixture.port());
+    carol.sendText(herald::serialize(
+        wireEnvelope(herald::kTypeMsgSend, msgSendBody("m1", "bob", "other"))));
+    const auto drained = drainUntilPong(carol);
+    const auto match = storedOf("m1");
+    for (const auto &wire : drained) {
+        EXPECT_FALSE(match(parseJson(wire)));
+    }
+}
