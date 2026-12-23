@@ -107,6 +107,17 @@ void Messaging::handleSend(const std::string &fromUser,
         if (!original.has_value()) {
             return; // internal store failure: nothing to ack
         }
+        // A message id is global in the database, but a replay belongs to
+        // its original sender and recipient only.
+        if (original->from != fromUser || original->to != send->to) {
+            sendEnvelope(
+                fromUser,
+                makeEnvelope(
+                    herald::kTypeSessionError,
+                    herald::SessionError{"message_id_conflict", ""}.toBody(),
+                    nowMs_()));
+            return;
+        }
         sendEnvelope(fromUser, makeEnvelope(herald::kTypeMsgStored,
                                             herald::MsgStored{
                                                 original->id,
@@ -149,6 +160,11 @@ void Messaging::handleAck(const std::string &fromUser,
     }
     const auto peer = fromUser == parts->first ? parts->second : parts->first;
     const auto conversation = conversationKey(parts->first, parts->second);
+    // A receipt for an unallocated sequence would hide subsequent messages
+    // from the holder's reconnect backlog and could misreport peer delivery.
+    if (!store_.hasMessageAt(conversation, ack->uptoSeq)) {
+        return;
+    }
     if (read) {
         store_.advanceReceipts(conversation, fromUser, peer, 0, ack->uptoSeq);
     } else {

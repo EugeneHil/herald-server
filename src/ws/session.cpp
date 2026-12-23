@@ -412,6 +412,7 @@ void WsSession::checkIdle() {
     if (nowMs_() >= idleDeadline) {
         static_cast<void>(send(errorEnvelope("idle_timeout", "", nowMs_())));
         close(kWsCloseNormal);
+        armIdleTimer();
         return;
     }
     armIdleTimer();
@@ -432,9 +433,8 @@ void WsSession::drop() {
 // One ws_closed line per session end (spec 6: operational events without
 // secrets): the close code and reason the server sent, the ones received
 // from the peer, and how the handshake ended. The user name identifies the
-// session the way invite_created already does; tokens and invite codes
-// never appear (close reasons are peer-controlled and sanitized for that
-// reason).
+// session the way invite_created already does. Peer-controlled reason
+// text may carry credentials or message contents and must not be logged.
 void WsSession::logClosed() {
     std::string sent = "-/-";
     {
@@ -449,7 +449,8 @@ void WsSession::logClosed() {
     // operator bool tells a close frame apart from "nothing received".
     const auto &peerReason = stream_.reason();
     if (peerReason) {
-        recv = closeField(peerReason.code, peerReason.reason.c_str());
+        recv = closeField(peerReason.code,
+                          peerReason.reason.empty() ? "" : "[redacted]");
     }
     std::string detail = "user=" + device_.user + " sent=" + sent +
                          " recv=" + recv + " end=" + closeEnd_;
