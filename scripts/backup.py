@@ -9,7 +9,7 @@ import tempfile
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
 
 def backup(source: Path, destination: Path) -> Path:
@@ -67,16 +67,25 @@ def backup_full(source: Path, destination: Path) -> Path:
     source = source.resolve(strict=True)
     destination = destination.resolve()
     destination.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination) as directory:
-        stage = Path(directory) / 'bundle'
-        stage.mkdir()
-        snapshot = backup(source, stage)
-        database = stage / 'herald.db'
-        snapshot.rename(database)
-        copy_verified_files(database, source.parent / 'files', stage / 'files')
-        result = destination / snapshot.stem
-        stage.rename(result)
-    return result
+    for attempt in range(2):
+        with tempfile.TemporaryDirectory(dir=destination) as directory:
+            stage = Path(directory) / 'bundle'
+            stage.mkdir()
+            snapshot = backup(source, stage)
+            database = stage / 'herald.db'
+            snapshot.rename(database)
+            try:
+                copy_verified_files(database, source.parent / 'files', stage / 'files')
+            except FileNotFoundError:
+                # TTL cleanup removes file bytes just before deleting the row.
+                # A fresh snapshot can exclude an upload expired during this copy.
+                if attempt:
+                    raise
+            else:
+                result = destination / snapshot.stem
+                stage.rename(result)
+                return result
+        sleep(1)
 
 
 def restore_full(bundle: Path, destination: Path) -> Path:

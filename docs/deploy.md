@@ -229,8 +229,8 @@ On the VPS, `HeraldBackup` runs daily at 03:00 under SYSTEM and uses
 backup API. It checks integrity, reopens the standalone snapshot and copies
 each committed upload, verifying its size and SHA-256 digest. Only a complete
 bundle (`herald.db` and `files/`) is published under `C:\herald\backups`.
-An upload removed by TTL cleanup during the backup can cause that attempt to
-fail. Retry the task and investigate persistent missing or corrupt uploads.
+If TTL cleanup removes an upload during the copy, the backup retries once from
+a fresh database snapshot. Investigate persistent missing or corrupt uploads.
 Pre-update snapshots continue to cover the database alone. Backups are retained
 for manual recovery, so periodically review disk usage and archive old bundles.
 The backup directory is restricted to Administrators and SYSTEM. Host

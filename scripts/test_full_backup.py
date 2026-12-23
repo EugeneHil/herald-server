@@ -4,8 +4,9 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
-from backup import backup_full, restore_full
+from backup import backup_full, copy_verified_files, restore_full
 
 
 class FullBackupTest(unittest.TestCase):
@@ -67,6 +68,25 @@ class FullBackupTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             backup_full(self.database, self.backups)
         self.assertFalse(list(self.backups.iterdir()))
+
+    def test_expiry_during_copy_retries_a_fresh_snapshot(self):
+        attempts = 0
+
+        def copy_after_expiry(database, source, destination):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                self.blob.unlink()
+                with closing(sqlite3.connect(self.database)) as db:
+                    db.execute('DELETE FROM files')
+                    db.commit()
+            copy_verified_files(database, source, destination)
+
+        with patch('backup.copy_verified_files', side_effect=copy_after_expiry):
+            bundle = backup_full(self.database, self.backups)
+        self.assertEqual(attempts, 2)
+        self.assertEqual(list((bundle / 'files').iterdir()), [])
+        self.assertEqual(list(self.backups.resolve().iterdir()), [bundle])
 
 
 if __name__ == '__main__':
