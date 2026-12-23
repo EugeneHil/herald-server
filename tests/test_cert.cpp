@@ -1,9 +1,13 @@
 // cert generate (Plan 3 Task 10): the CLI command writes an owner-only key
 // and a world-readable self-signed P-256 certificate (CN=herald, 3650 days),
 // and the SPKI pin it prints is the pin of the written certificate. POSIX
-// mode assertions are compiled out on Windows, where the owner-only
-// guarantee comes from the key's DACL instead.
+// modes and the Windows DACL are checked on their respective platforms.
 #include <sys/stat.h>
+
+#ifdef _WIN32
+#include <aclapi.h>
+#include <windows.h>
+#endif
 
 #include <gtest/gtest.h>
 
@@ -93,6 +97,50 @@ TEST(Cert, GenerateCreatesOwnerOnlyKey) {
     const StatResult certMode = fileMode(certPath);
     ASSERT_TRUE(certMode.ok) << std::strerror(errno);
     EXPECT_EQ(certMode.mode, kWorldReadableMode);
+#else
+    PSID owner = nullptr;
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR rawDescriptor = nullptr;
+    const auto wideKeyPath = fs::path(keyPath).wstring();
+    ASSERT_EQ(GetNamedSecurityInfoW(
+                  wideKeyPath.c_str(), SE_FILE_OBJECT,
+                  OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                  &owner, nullptr, &dacl, nullptr, &rawDescriptor),
+              ERROR_SUCCESS);
+    const std::unique_ptr<void, decltype(&LocalFree)> descriptor(rawDescriptor,
+                                                                 LocalFree);
+    ASSERT_NE(owner, nullptr);
+    ASSERT_NE(dacl, nullptr);
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    ASSERT_TRUE(
+        GetSecurityDescriptorControl(descriptor.get(), &control, &revision));
+    EXPECT_NE(control & SE_DACL_PROTECTED, 0);
+
+    alignas(DWORD) std::array<BYTE, SECURITY_MAX_SID_SIZE> systemSid{};
+    DWORD systemSidSize = static_cast<DWORD>(systemSid.size());
+    ASSERT_TRUE(CreateWellKnownSid(WinLocalSystemSid, nullptr, systemSid.data(),
+                                   &systemSidSize));
+    bool ownerCanRead = false;
+    bool systemCanRead = false;
+    for (DWORD i = 0; i < dacl->AceCount; ++i) {
+        void *rawAce = nullptr;
+        ASSERT_TRUE(GetAce(dacl, i, &rawAce));
+        const auto *header = static_cast<const ACE_HEADER *>(rawAce);
+        EXPECT_EQ(header->AceFlags & INHERITED_ACE, 0);
+        ASSERT_EQ(header->AceType, ACCESS_ALLOWED_ACE_TYPE);
+        const auto *ace = static_cast<const ACCESS_ALLOWED_ACE *>(rawAce);
+        PSID sid = const_cast<DWORD *>(&ace->SidStart);
+        const bool isOwner = EqualSid(sid, owner) != FALSE;
+        const bool isSystem = EqualSid(sid, systemSid.data()) != FALSE;
+        EXPECT_TRUE(isOwner || isSystem);
+        if ((ace->Mask & (FILE_READ_DATA | GENERIC_READ | GENERIC_ALL)) != 0) {
+            ownerCanRead = ownerCanRead || isOwner;
+            systemCanRead = systemCanRead || isSystem;
+        }
+    }
+    EXPECT_TRUE(ownerCanRead);
+    EXPECT_TRUE(systemCanRead);
 #endif
 }
 

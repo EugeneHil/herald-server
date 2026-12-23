@@ -17,6 +17,10 @@ auto-touches the VPS - the steps are executed together with the owner.
   with the VS Build Tools (C++ workload, Windows SDK) and CMake >= 3.28 on
   PATH.
 - Git.
+- [NSSM 2.24-101-g897c7ad](https://nssm.cc/download), 64-bit, installed
+  at `C:\Program Files\nssm\nssm.exe` (or pass the executable path as
+  `-NssmPath`). It provides the Windows service entry point for the
+  console server executable; see [ADR-0005](adr/0005-windows-service-wrapper.md).
 - A vcpkg checkout, bootstrapped once:
 
   ```powershell
@@ -64,6 +68,10 @@ spec 3 assumes no DNS domain in v0.1, so `publicHost` is the raw VPS IP
 }
 ```
 
+If the intended signaling port is occupied, agree on an available TCP port
+with the owner and use it in both the config and the signaling firewall rule
+(step 6). Invite links take the host and port from this config.
+
 **TURN shared secret - one source of truth.** `setup-turn.ps1` (TURN
 runbook, section 2) generates a 32-byte hex `static-auth-secret` in coturn's
 `turnserver.conf` on its first run and keeps it on reruns; it is never
@@ -81,9 +89,11 @@ The TLS key is generated **on the VPS and never leaves it** (design spec 6):
 .\build\windows\Release\herald-server.exe cert generate --out C:\herald\certs
 ```
 
-(available after the first build in step 5). This writes a self-signed
+(available after the first Release build: `cmake --preset windows` followed
+by `cmake --build --preset windows`). This writes a self-signed
 ECDSA P-256 pair - `server.crt` (world-readable) and `server.key`
-(owner-only) - and prints the SPKI pin, a public fingerprint that goes into
+(owner and LocalSystem access on Windows, mode 0600 on POSIX) - and prints
+the SPKI pin, a public fingerprint that goes into
 every join link. Regenerating replaces the pair and invalidates old pins.
 Keep the cert pair next to the config, outside the repo tree
 (`C:\herald\certs` above).
@@ -95,11 +105,16 @@ cd C:\herald-server
 .\scripts\deploy.ps1 -ConfigPath C:\herald\config.json
 ```
 
-The script configures and builds the Release binary, re-registers the
-`HeraldServer` service via `sc.exe` (command line
-`herald-server.exe --config C:\herald\config.json run`) with a
-restart-on-crash policy (5 s / 30 s / 60 s, counter reset daily) and starts
-it. Re-run it after every `git pull` + `git submodule update` to update.
+The script configures the Release build, stops and waits for an existing
+`HeraldServer` service before rebuilding its executable, and installs or
+updates the service through NSSM (command line
+`herald-server.exe --config C:\herald\config.json run`). It migrates old
+direct registrations and preserves existing NSSM settings such as redirected
+output. The Service Control Manager restarts the service after crashes
+(5 s / 30 s / 60 s, counter reset daily). The script starts the service and
+waits for `RUNNING`. Re-run it after every `git pull` + `git submodule update`
+to update. If configuration succeeds but the build fails, the existing service
+remains stopped and can be restarted after addressing the build error.
 
 ## 6. Firewall
 
@@ -137,11 +152,10 @@ The server writes structured lines to **stderr**: request lines
 (`listening <bind:port>`). Per the design spec 6 it never logs tokens,
 invite codes, Authorization values, message bodies, SDP or ICE credentials.
 
-The Windows service manager discards a service's stderr and `deploy.ps1`
-does not redirect it, so a service-mode run leaves **no readable log** -
-neither for diagnostics nor for the request-line evidence the e2e checklist
-(items 1, 7, 9) needs. For diagnostics and checklist evidence stop the
-service and run the same command line in a console:
+By default, the Windows service wrapper does not redirect stderr. For
+diagnostics and the request-line evidence the e2e checklist (items 1, 7, 9)
+needs, use an owner-configured NSSM output log or stop the service and run the
+same command line in a console:
 
 ```powershell
 sc.exe stop HeraldServer
