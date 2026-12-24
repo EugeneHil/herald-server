@@ -149,3 +149,9 @@ PowerShell 7. The existing 48-hour run was left active; at 22:48 UTC it had
 completed 38 successful exchanges and integrity checks, with 102 handles,
 2,932,736 private bytes and a 1,013,336-byte SQLite footprint. These are interim
 measurements. The final verified result will be recorded after the full run.
+
+### Stability result (2026-12-24)
+
+- [ ] **FAIL**. The December 23 run stopped after 5,993.21 seconds with 99 successful exchanges. Cycle 100 raised Missing msg.stored. Read-only SQLite integrity_check returned ok. Sequences 1 through 100 were stored and both receipt watermarks stopped at 99. The verifier reported healthy production services and exit code 1.
+- Across 99 samples, private memory ranged from 2,846,720 to 3,051,520 bytes, working set from 5,754,880 to 11,952,128 bytes, handles stayed at 102 and SQLite including sidecars ranged from 238,776 to 2,278,176 bytes.
+- The sender reconnect replays its own history. A separate 110-message replay reproduced the harness failure at its 100-frame limit. The client now waits up to ten seconds for the expected frame. The extended E2E passed locally. A full rerun is required.

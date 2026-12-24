@@ -113,7 +113,9 @@ class Client:
             return result
 
     def wait(self, kind):
-        for _ in range(100):
+        # Reconnects replay the sender's own messages before the storage ack.
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
             frame = self.recv()
             if frame["type"] == kind:
                 return frame["body"]
@@ -287,6 +289,13 @@ def e2e():
         b.close()
         a.close()
         s.integrity(3)
+        sender = s.client("alice")
+        for seq in range(4, 114):
+            assert send(sender, uuid.uuid4().hex) == seq
+        sender.close()
+        sender = s.client("alice")
+        assert send(sender, uuid.uuid4().hex) == 114
+        sender.close()
         print(
             f"E2E PASS: offline 2, receipts, hard kill, restart {elapsed:.3f}s, backlog 1, duplicate retry and integrity",
             flush=True,
