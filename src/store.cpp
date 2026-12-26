@@ -248,7 +248,6 @@ void Store::migrate() {
     }
     if (current < 4) {
         applyStep(kMigrationV4, 4);
-        current = 4;
     }
 }
 
