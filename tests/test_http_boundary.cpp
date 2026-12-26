@@ -44,6 +44,13 @@ namespace {
 
 constexpr std::int64_t kBaseMs = 1790000000000;
 constexpr int kClientTimeoutMs = 3000;
+constexpr int kHttpVersion11 = 11;
+// The junk header payload: comfortably above Beast's 8 KiB header limit.
+constexpr std::size_t kJunkHeaderBytes = 16UL * 1024UL;
+// The sent part of a body declared larger (the ShortBody test).
+constexpr std::size_t kPartialOctets = 256;
+// The declared and completed upload length (the disconnect-after test).
+constexpr std::size_t kCompleteUploadBytes = 256;
 
 // The database path and the FileStore directory for a test, cleaned first
 // (TempDir persists across runs).
@@ -73,6 +80,7 @@ auto dataDirFor(const std::string &name) -> std::string {
 
 // Registers a user through the store directly (the token is its only
 // plaintext copy).
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 auto registerToken(server::Store &store, const std::string &user,
                    const std::string &token) -> void {
     const auto tokenHash = herald::sha256Hex(
@@ -107,7 +115,7 @@ class BoundaryFixture {
           dbPath_(freshDbPath(name)), dataDir_(freshDataDir(name)),
           store_(std::make_unique<server::Store>(
               dbPath_, []() -> std::string { return "TESTCODE"; },
-              [this]() -> std::int64_t { return clock_.tick(); })),
+              []() -> std::int64_t { return kBaseMs; })),
           files_(std::make_unique<server::FileStore>(dataDir_)) {
         sslContext_.use_certificate_chain_file(paths_.first);
         sslContext_.use_private_key_file(paths_.second, ssl::context::pem);
@@ -142,10 +150,6 @@ class BoundaryFixture {
     std::pair<std::string, std::string> paths_;
     std::string dbPath_;
     std::string dataDir_;
-    class FakeClock {
-      public:
-        [[nodiscard]] auto tick() const -> std::int64_t { return kBaseMs; }
-    } clock_;
     std::unique_ptr<server::Store> store_;
     std::unique_ptr<server::FileStore> files_;
     asio::io_context io_;
@@ -166,7 +170,6 @@ auto hostileExchange(const std::string &host, unsigned short port,
     asio::io_context clientIo;
     ssl::context clientContext{ssl::context::tls_client};
     clientContext.set_verify_mode(ssl::verify_none);
-    boost::system::error_code handshakeError;
     ssl::stream<tcp::socket> stream{clientIo, clientContext};
 
     tcp::resolver resolver{clientIo};
@@ -177,8 +180,9 @@ auto hostileExchange(const std::string &host, unsigned short port,
         return "<no-connection>";
     }
     setSocketTimeouts(stream.next_layer(), kClientTimeoutMs);
-    stream.handshake(ssl::stream_base::client, handshakeError);
-    if (handshakeError) {
+    try {
+        stream.handshake(ssl::stream_base::client);
+    } catch (const boost::system::system_error &) {
         return "<no-handshake>";
     }
 
@@ -244,8 +248,8 @@ auto healthyStatus(const BoundaryFixture &fixture) -> int {
     setSocketTimeouts(stream.next_layer(), kClientTimeoutMs);
     stream.handshake(ssl::stream_base::client);
 
-    http::request<http::string_body> request{http::verb::post,
-                                             "/api/v1/register", 11};
+    http::request<http::string_body> request{
+        http::verb::post, "/api/v1/register", kHttpVersion11};
     request.body() = R"({"code": "WRONG", "username": "probe"})";
     request.prepare_payload();
     http::write(stream, request);
@@ -284,7 +288,7 @@ TEST(HttpBoundary, GarbageRequestLineCloses) {
 TEST(HttpBoundary, OversizedHeadersClosed) {
     BoundaryFixture fixture("oversized-headers");
     std::string payload = "GET /api/v1/users?prefix=a HTTP/1.1\r\nHost: x\r\n";
-    payload += "X-Junk: " + std::string(16 * 1024, 'q') + "\r\n\r\n";
+    payload += "X-Junk: " + std::string(kJunkHeaderBytes, 'q') + "\r\n\r\n";
     const auto received = hostileExchange("127.0.0.1", fixture.port(), payload);
     EXPECT_TRUE(received.empty() || received.rfind("<err:", 0) == 0 ||
                 received == "<write-failed>")
@@ -313,7 +317,7 @@ TEST(HttpBoundary, ShortBodyCleanClose) {
     BoundaryFixture fixture("short-body");
     std::string payload = "POST /api/v1/register HTTP/1.1\r\nHost: x\r\n"
                           "Content-Length: 1000\r\n\r\n";
-    payload += "{\"code\": \"WRONG\"}"; // 18 octets of the declared 1000
+    payload += R"({"code": "WRONG"})"; // 18 octets of the declared 1000
     const auto received = hostileExchange("127.0.0.1", fixture.port(), payload);
     EXPECT_TRUE(received.empty() || received == "<timeout>")
         << "an incomplete body must not be dispatched, got " << received.size()
@@ -330,7 +334,7 @@ TEST(HttpBoundary, TruncatedUploadLeavesNothing) {
     std::string payload = "PUT /api/v1/files HTTP/1.1\r\nHost: x\r\n"
                           "Authorization: Bearer token-anna\r\n"
                           "Content-Length: 2048\r\n\r\n";
-    payload += std::string(256, 'z'); // 256 octets of the declared 2048
+    payload += std::string(kPartialOctets, 'z'); // of the declared 2048
     const auto received = hostileExchange("127.0.0.1", fixture.port(), payload);
     EXPECT_TRUE(received.empty() || received.rfind("<err:", 0) == 0 ||
                 received == "<write-failed>" || received == "<timeout>")
@@ -360,14 +364,14 @@ TEST(HttpBoundary, DisconnectAfterUploadKeepsTheRecord) {
     std::string payload = "PUT /api/v1/files HTTP/1.1\r\nHost: x\r\n"
                           "Authorization: Bearer token-anna\r\n"
                           "Content-Length: 256\r\n\r\n";
-    payload += std::string(256, 'y');
+    payload += std::string(kCompleteUploadBytes, 'y');
     const auto received = hostileExchange("127.0.0.1", fixture.port(), payload);
     EXPECT_NE(received.find("201"), std::string::npos)
         << "a complete upload answers 201 even if the client never reads it, "
            "received=["
         << received << "]";
     EXPECT_EQ(fixture.store().quotaUsed("anna"),
-              static_cast<std::uint64_t>(256))
+              static_cast<std::uint64_t>(kCompleteUploadBytes))
         << "the completed upload is recorded exactly once";
     EXPECT_EQ(healthyStatus(fixture), 404);
 }
