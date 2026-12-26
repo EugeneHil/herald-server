@@ -56,6 +56,9 @@ constexpr std::int64_t kHourMs = 3600LL * kSecondMs;
 constexpr std::int64_t kDayMs = 24LL * 60 * 60 * kSecondMs;
 constexpr int kHttpVersion11 = 11;
 constexpr std::size_t kRoundtripBytes = 1024UL * 1024UL;
+// The over-cap test's cap sits this far above 1 MiB (its body that far
+// above the cap), so the case is unambiguous on both sides.
+constexpr std::size_t kCapSlackBytes = 1024;
 constexpr std::size_t kUploadIdHexChars = 32;
 constexpr std::int64_t kTryReceiveTimeoutMs = 200;
 constexpr int kClientTimeoutMs = 5000;
@@ -481,6 +484,7 @@ auto patternedPayload(std::size_t size) -> std::string {
 // the body: the header-level upload rejections (413/411/507) must arrive
 // from the headers alone, while the client can still be writing (F8: the
 // header-time drop hid exactly this answer).
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 auto uploadHeadersOnly(const std::string &host, unsigned short port,
                        std::int64_t declaredLength,
                        const std::string &authorization) -> HttpReply {
@@ -664,7 +668,7 @@ TEST(Files, UploadOverCapAnswered413AboveOneMiB) {
     // 413 (http.hpp: checkUploadHeaders) - answered from the headers
     // alone, not a dropped connection - and must leave no quota behind.
     server::Limits limits;
-    limits.maxFileBytes = kRoundtripBytes + 1024;
+    limits.maxFileBytes = kRoundtripBytes + kCapSlackBytes;
     HttpFixture fixture("over-cap-above-1mib", limits);
     registerToken(fixture.store(), "anna", "token-anna");
 
@@ -695,7 +699,7 @@ TEST(Files, OrdinaryBodyOverCapAnswered413) {
     // the documented 413 answer instead of a dropped connection.
     HttpFixture fixture("ordinary-over-cap");
 
-    const std::string payload(64UL * 1024UL + 1, 'x');
+    const std::string payload((64UL * 1024UL) + 1, 'x');
     const auto reply = httpsRequest("127.0.0.1", fixture.port(), "POST",
                                     "/api/v1/register", payload);
     EXPECT_EQ(reply.status, 413) << reply.body;
