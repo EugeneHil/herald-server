@@ -219,6 +219,19 @@ TEST(Http, RegisterBadInvite403) {
     EXPECT_NE(body.find("invalid_invite"), std::string::npos);
 }
 
+TEST(Http, RegisterTrimsPastedInviteCode) {
+    // F4 (2026-12-22 rehearsal): a code copied from a terminal carries a
+    // trailing newline (the invite link ends the copy); the handler trims
+    // surrounding whitespace before the lookup instead of answering
+    // invalid_invite. The code itself stays exact.
+    HttpFixture fixture("trim-invite");
+    fixture.seedInvite("anna");
+    const auto [status, body] =
+        httpsRequest("127.0.0.1", fixture.port(), "POST", "/api/v1/register",
+                     R"({"code": "TESTCODE\n", "username": "anna"})");
+    EXPECT_EQ(status, 201) << body;
+}
+
 TEST(Http, RegisterBadUsername400) {
     HttpFixture fixture("bad-user");
     fixture.seedInvite("Bad User!");

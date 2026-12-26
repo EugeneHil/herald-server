@@ -25,6 +25,18 @@ constexpr int kStatusCreated = 201;
 constexpr int kStatusServerError = 500;
 constexpr int kStatusTooManyAttempts = 429;
 
+// The pasted code can carry a terminal copy's trailing newline (the
+// 2026-12-22 rehearsal's F4); trimming the surrounding whitespace is
+// tolerant matching - the code itself stays exact.
+auto trimmedOf(const std::string &text) -> std::string {
+    const auto first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+        return {};
+    }
+    const auto last = text.find_last_not_of(" \t\r\n");
+    return text.substr(first, last - first + 1);
+}
+
 auto isValidUsername(const std::string &name) -> bool {
     if (name.empty() || name.size() > kMaxUsernameLength) {
         return false;
@@ -58,7 +70,7 @@ auto handleRegister(Store &store, Throttle &throttle,
         !parsed.at("code").is_string() || !parsed.at("username").is_string()) {
         return jsonError(kStatusBadRequest, "invalid_request");
     }
-    const auto code = parsed.at("code").get<std::string>();
+    const auto code = trimmedOf(parsed.at("code").get<std::string>());
     const auto username = parsed.at("username").get<std::string>();
     if (!isValidUsername(username)) {
         return jsonError(kStatusBadRequest, "invalid_username");
