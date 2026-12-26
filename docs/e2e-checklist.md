@@ -9,6 +9,21 @@ Log evidence (items 1, 7, 9): the VPS NSSM service redirects stderr to
 `C:\herald\logs\server.log` (docs/deploy.md section 8). Use the matching
 request lines from that log while the scenario runs.
 
+> **Rehearsal outcomes (owner-led, 2026-12-22, against a local server; run
+> notes with file/line pointers in the rehearsal evidence).** Item 1's rows
+> were seen live (`register 201`, prefix search 200). Item 2's rows passed in
+> the reconnect form; in the relaunch form the app lost the connect-time
+> backlog (its startup window, fixed in herald-apple). Item 7 failed above
+> 1 MiB: the listener applied Boost.Beast's header-time body limit (default
+> 1 MiB) before the route's 100 MB cap could answer — uploads of 1 MiB + 1
+> byte dropped the connection in ~2 ms with no response and no log line
+> (bisected on a scratch instance). Fixed by #39: no body limit at header
+> time, the route caps installed before any body octet, and oversized
+> bodies (uploads and ordinary routes) answered and logged instead of
+> dropped. The registration half of the rehearsal's invite finding (a
+> trailing newline in a pasted code answered `403 invalid_invite`) is fixed
+> by #41. The rows stay unticked until a re-verified run ticks them.
+
 ## Item 1 - Setup
 
 - [ ] `invite create` ran twice on the VPS - one invite per user, not per
