@@ -476,6 +476,50 @@ auto patternedPayload(std::size_t size) -> std::string {
     return payload;
 }
 
+// One HTTPS request against 127.0.0.1:port that declares `declaredLength`
+// as its Content-Length and then waits for the answer WITHOUT streaming
+// the body: the header-level upload rejections (413/411/507) must arrive
+// from the headers alone, while the client can still be writing (F8: the
+// header-time drop hid exactly this answer).
+auto uploadHeadersOnly(const std::string &host, unsigned short port,
+                       std::int64_t declaredLength,
+                       const std::string &authorization) -> HttpReply {
+    asio::io_context clientIo;
+    ssl::context clientContext{ssl::context::tls_client};
+    clientContext.set_verify_mode(ssl::verify_none);
+    ssl::stream<tcp::socket> stream{clientIo, clientContext};
+
+    tcp::resolver resolver{clientIo};
+    const auto endpoints = resolver.resolve(host, std::to_string(port));
+    asio::connect(stream.next_layer(), endpoints);
+    setSocketTimeouts(stream.next_layer(), kClientTimeoutMs);
+    stream.handshake(ssl::stream_base::client);
+
+    std::string headers =
+        "PUT /api/v1/files HTTP/1.1\r\nHost: " + host + "\r\n";
+    if (!authorization.empty()) {
+        headers += "Authorization: " + authorization + "\r\n";
+    }
+    headers += "Content-Length: " + std::to_string(declaredLength) + "\r\n\r\n";
+    boost::system::error_code writeError;
+    asio::write(stream, asio::buffer(headers), writeError);
+    if (writeError) {
+        return {}; // dropped before the answer
+    }
+
+    beast::flat_buffer buffer;
+    http::response<http::string_body> response;
+    boost::system::error_code readError;
+    http::read(stream, buffer, response, readError);
+    if (readError) {
+        return {}; // no response arrived
+    }
+    HttpReply reply;
+    reply.status = static_cast<int>(response.result_int());
+    reply.body = response.body();
+    return reply;
+}
+
 } // namespace
 
 // --- upload/download surface ---
@@ -585,6 +629,77 @@ TEST(Files, FileOverCapRejected413) {
     EXPECT_EQ(reply.status, 413) << reply.body;
     EXPECT_NE(reply.body.find("file_too_large"), std::string::npos);
     EXPECT_EQ(fixture.store().quotaUsed("anna"), std::uint64_t{0});
+}
+
+// F8 (2026-12-22 rehearsal): Beast checks the request body limit while it
+// parses the headers (its request default is 1 MiB), and the per-route
+// limits were installed only after that read - an honest 1 MiB + 1 byte
+// upload was dropped without a response, an honest declaration over the
+// file cap never reached the documented 413, and an ordinary body over the
+// 64 KiB cap dropped the connection instead of an answer. These three pin
+// the whole body-limit surface.
+
+TEST(Files, UploadOneMiBPlusOne) {
+    HttpFixture fixture("upload-1mib-plus-1");
+    registerToken(fixture.store(), "anna", "token-anna");
+
+    const auto payload = patternedPayload(kRoundtripBytes + 1);
+    const auto expectedSha = herald::sha256Hex(
+        std::vector<std::uint8_t>(payload.begin(), payload.end()));
+
+    const auto uploaded =
+        httpsRequest("127.0.0.1", fixture.port(), "PUT", "/api/v1/files",
+                     payload, "Bearer token-anna");
+    ASSERT_EQ(uploaded.status, 201) << uploaded.body;
+    const auto parsed = parseJson(uploaded.body);
+    ASSERT_FALSE(parsed.is_discarded()) << "body=[" << uploaded.body << "]";
+    EXPECT_EQ(parsed.value("sha256", ""), expectedSha);
+    EXPECT_EQ(parsed.value("size", std::int64_t{0}),
+              static_cast<std::int64_t>(payload.size()));
+}
+
+TEST(Files, UploadOverCapAnswered413AboveOneMiB) {
+    // The declared size sits above the file cap and above Beast's old
+    // header-time default, so the rejection must still be the documented
+    // 413 (http.hpp: checkUploadHeaders) - answered from the headers
+    // alone, not a dropped connection - and must leave no quota behind.
+    server::Limits limits;
+    limits.maxFileBytes = kRoundtripBytes + 1024;
+    HttpFixture fixture("over-cap-above-1mib", limits);
+    registerToken(fixture.store(), "anna", "token-anna");
+
+    std::vector<std::string> lines;
+    server::setLogSink(
+        [&lines](const std::string &line) -> void { lines.push_back(line); });
+    const auto reply =
+        uploadHeadersOnly("127.0.0.1", fixture.port(), kRoundtripBytes + 2048,
+                          "Bearer token-anna");
+    server::setLogSink(nullptr);
+
+    EXPECT_EQ(reply.status, 413) << reply.body;
+    EXPECT_NE(reply.body.find("file_too_large"), std::string::npos);
+    EXPECT_EQ(fixture.store().quotaUsed("anna"), std::uint64_t{0});
+    const auto logged = std::any_of(lines.begin(), lines.end(),
+                                    [](const std::string &line) -> bool {
+                                        return line.rfind("127.0.0.1 PUT "
+                                                          "/api/v1/files 413 ",
+                                                          0) == 0;
+                                    });
+    EXPECT_TRUE(logged) << "the rejected upload must be logged like every "
+                           "request: lines=["
+                        << lines.size() << "]";
+}
+
+TEST(Files, OrdinaryBodyOverCapAnswered413) {
+    // An ordinary route keeps its 64 KiB body cap, but over-cap bodies get
+    // the documented 413 answer instead of a dropped connection.
+    HttpFixture fixture("ordinary-over-cap");
+
+    const std::string payload(64UL * 1024UL + 1, 'x');
+    const auto reply = httpsRequest("127.0.0.1", fixture.port(), "POST",
+                                    "/api/v1/register", payload);
+    EXPECT_EQ(reply.status, 413) << reply.body;
+    EXPECT_NE(reply.body.find("body_too_large"), std::string::npos);
 }
 
 TEST(Files, UploadWithoutLength411) {

@@ -37,6 +37,7 @@ namespace {
 // applies to HTTP bodies the same way it applies to WebSocket frames).
 constexpr std::size_t kMaxRequestBodyBytes = 64UL * 1024UL;
 constexpr int kStatusUnauthorized = 401;
+constexpr int kStatusPayloadTooLarge = 413;
 constexpr int kStatusInternalServerError = 500;
 // Read chunk sizes: normal requests fill a small buffer; uploads use a
 // bigger one (each chunk goes straight to disk + digest).
@@ -52,6 +53,12 @@ auto unauthorized() -> HttpResponse {
 
 auto internalError() -> HttpResponse {
     return {kStatusInternalServerError, R"({"error":"internal_error"})"};
+}
+
+// The 413 answer for a body the route cap rejects (F8: such bodies used to
+// drop the connection without a response).
+auto bodyTooLarge() -> HttpResponse {
+    return {kStatusPayloadTooLarge, R"({"error":"body_too_large"})"};
 }
 
 // The path without its query string.
@@ -121,6 +128,12 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
         if (errorCode) {
             return; // failed TLS handshake: the connection is done
         }
+        // Beast compares a declared Content-Length against the body limit
+        // while it parses the headers and fails the read right there (F8:
+        // the default 1 MiB dropped honest uploads just above 1 MiB
+        // before any route could answer). No limit applies at header time;
+        // no body octet is read before the route below installs its own.
+        parser_.body_limit(boost::none);
         // Headers first: the upload path must stream its body instead of
         // buffering it, and only the headers tell the two apart.
         http::async_read_header(
@@ -132,6 +145,7 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
         if (errorCode) {
             return;
         }
+        readStarted_ = std::chrono::steady_clock::now();
         const auto &received = parser_.get();
         request_.method = received.method_string();
         request_.target = received.target();
@@ -150,6 +164,15 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
             return;
         }
         parser_.body_limit(kMaxRequestBodyBytes);
+        // The parser only compares a declared Content-Length against the
+        // limit at header time (see onHandshake), so the route caps
+        // declared bodies itself; the parser limit above still covers the
+        // chunked and unterminated forms during the body phase.
+        if (request_.contentLength >
+            static_cast<std::int64_t>(kMaxRequestBodyBytes)) {
+            respondRejected(bodyTooLarge());
+            return;
+        }
         readBodyChunk();
     }
 
@@ -173,8 +196,14 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
         if (errorCode == http::error::need_buffer) {
             errorCode = {};
         }
+        if (errorCode == http::error::body_limit) {
+            // A chunked or unterminated body over the route cap: answered
+            // and logged like every request (F8: it dropped the peer).
+            respondRejected(bodyTooLarge());
+            return;
+        }
         if (errorCode) {
-            return; // broken body or body_limit exceeded: drop the peer
+            return; // broken body: drop the peer
         }
         // buffer_body consumed capacity - body().size bytes; the rest of
         // the chunk now holds body octets.
@@ -333,6 +362,19 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
         respond(response, version_);
     }
 
+    // A request the listener rejects at the body phase (the route cap):
+    // answered and logged like every routed request. The upload path logs
+    // through respondLogged - it answers outside onFullRequest as well.
+    void respondRejected(const HttpResponse &response) {
+        const auto durationMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - readStarted_)
+                .count();
+        logRequest(request_.address, request_.method, request_.target,
+                   response.status, durationMs);
+        respond(response, version_);
+    }
+
     void respond(const HttpResponse &response, unsigned httpVersion) {
         if (!response.fileForStreaming.empty()) {
             respondFile(response, httpVersion);
@@ -399,6 +441,7 @@ class Listener::Session : public std::enable_shared_from_this<Session> {
     std::string body_;
     std::vector<char> bodyChunk_;
     std::vector<char> uploadChunk_;
+    std::chrono::steady_clock::time_point readStarted_;
     std::chrono::steady_clock::time_point uploadStarted_;
     std::unique_ptr<Writer> uploadWriter_;
     std::string uploadId_;
