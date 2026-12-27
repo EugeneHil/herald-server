@@ -47,7 +47,7 @@ Verify external TCP/TLS reachability and the certificate pin using port 9444, fo
 openssl s_client -connect VPS_PUBLIC_IP:9444 </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A
 ```
 
-The result must match the pin above. External verification from the Mac is still pending. Phase D on real iPhone remains affected by F1 and F8 from the rehearsal until those defects are fixed.
+The result must match the pin above. External verification from the Mac is still pending. F1 and F8 from the 2026-12-22 rehearsal are fixed on `develop` (herald-apple #53 for F1, herald-server #39 for F8), but the active production binary recorded above predates the F8 fix. Phase D on real iPhone should run on a build of `develop` against a VPS running a server build from `develop` or later.
 
 ## Follow-up repository fixes
 
