@@ -51,6 +51,10 @@ constexpr std::size_t kJunkHeaderBytes = 16UL * 1024UL;
 constexpr std::size_t kPartialOctets = 256;
 // The declared and completed upload length (the disconnect-after test).
 constexpr std::size_t kCompleteUploadBytes = 256;
+// How long the truncated-upload test waits for the server to discard the
+// partial file after the walk-away, and how often it looks.
+constexpr int kCleanupWaitMs = 2000;
+constexpr int kCleanupPollMs = 5;
 
 // The database path and the FileStore directory for a test, cleaned first
 // (TempDir persists across runs).
@@ -264,6 +268,26 @@ auto healthyStatus(const BoundaryFixture &fixture) -> int {
     return static_cast<int>(response.result_int());
 }
 
+// The server discards a partial upload when its read fails, on its own
+// io thread - which notices the client's disconnect only after the client
+// has closed its side (48 of 300 local runs saw the file still there when
+// the walk-away returned, and once the macOS CI runner did). The contract
+// is "leaves nothing", so the test waits for the discard, bounded.
+auto waitFilesDirEmpty(const std::filesystem::path &filesDir) -> bool {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(kCleanupWaitMs);
+    for (;;) {
+        if (!std::filesystem::exists(filesDir) ||
+            std::filesystem::is_empty(filesDir)) {
+            return true;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(kCleanupPollMs));
+    }
+}
+
 } // namespace
 
 // A request line without its HTTP version fails the parser before any
@@ -345,6 +369,10 @@ TEST(HttpBoundary, TruncatedUploadLeavesNothing) {
     // must not leave any entry inside.
     const auto filesDir =
         std::filesystem::path(dataDirFor("truncated-upload")) / "files";
+    EXPECT_TRUE(waitFilesDirEmpty(filesDir))
+        << "a truncated upload leaves nothing once the server has seen the "
+           "disconnect (waited "
+        << kCleanupWaitMs << " ms)";
     if (std::filesystem::exists(filesDir)) {
         for (const auto &entry :
              std::filesystem::directory_iterator(filesDir)) {
