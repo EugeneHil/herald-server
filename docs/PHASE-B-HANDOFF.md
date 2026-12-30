@@ -47,7 +47,7 @@ Verify external TCP/TLS reachability and the certificate pin using port 9444, fo
 openssl s_client -connect VPS_PUBLIC_IP:9444 </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A
 ```
 
-The result must match the pin above. External verification from the Mac is still pending. F1 and F8 from the 2026-12-22 rehearsal are fixed on `develop` (herald-apple #53 for F1, herald-server #39 for F8), but the active production binary recorded above predates the F8 fix. Phase D on real iPhone should run on a build of `develop` against a VPS running a server build from `develop` or later.
+The result must match the pin above. External verification from the Mac is still pending. F1 and F8 from the 2026-12-22 rehearsal are fixed on `develop` (herald-apple #53 for F1, herald-server #39 for F8). The December 23 binary predates F8. See the [F8 deployment](#f8-deployment-and-verification) for the current VPS build.
 
 ## Follow-up repository fixes
 
@@ -161,3 +161,30 @@ measurements. The final verified result will be recorded after the full run.
 - [x] **PASS**. The corrected client completed 2,860 exchanges in 172,800.43 seconds, from 22:43:36 UTC on December 24 to 22:43:37 UTC on December 26. The task exited with code 0. All 2,860 samples were consecutive.
 - Independent read-only SQLite verification returned integrity_check ok, 2,860 messages with sequences 1 through 2,860 and delivered and read watermarks both at 2,860. Production health passed and both services were running.
 - Private memory ranged from 2,822,144 to 6,275,072 bytes. Working set ranged from 5,885,952 to 12,099,584 bytes. Handles stayed at 102. SQLite including sidecars ranged from 238,776 to 4,759,056 bytes.
+
+## F8 deployment and verification
+
+The VPS now runs Windows Release `e55b2f0` with the F8 upload fix
+(`1056d0a`, [#39](https://github.com/EugeneHil/herald-server/pull/39)).
+All 223 CTest cases and the local smoke test passed before deployment.
+After restarting `HeraldServer`, the running executable matched the tested
+build's SHA-256:
+
+```text
+34EC4364FD9E740D53BC75FB3F2A57E69BD69B16AA938B263953356F489EB649
+```
+
+**Production checks.** Both `HeraldServer` and `HeraldTurn` were running.
+The public HTTPS endpoint on port 9444 returned the expected HTTP 401 for
+an unauthenticated request. TLS 1.3 and the existing SPKI pin were verified.
+The TURN probe received all 80 packets. The monitor reported healthy network
+and storage checks, and the SQLite backup passed its integrity check.
+
+**Isolated checks.** A separate instance of the deployed executable accepted
+a 2 MiB upload. The downloaded file matched the original SHA-256. Message
+delivery after restart, receipts and duplicate suppression also passed.
+
+**Pending acceptance.** Verify the TLS pin from the Mac and run the Apple
+checklist on Mac and iPhone. For item 7, send a 2 MiB file through the VPS
+while the iPhone app is closed, then reopen it and verify the download.
+Off-host backup storage remains pending.
