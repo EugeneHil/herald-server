@@ -20,7 +20,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Detect documentation-only changes
+        id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+
+          # Compare the PR merge commit with its base, including both sides of renames.
+          diff = subprocess.check_output([
+              "git", "diff", "--no-renames", "--name-only", "-z", os.environ["BASE_SHA"], "HEAD", "--"
+          ])
+          files = diff.split(b"\0")[:-1]
+          docs_only = bool(files) and all(
+              name.endswith(b".md") and (name.startswith(b"docs/") or b"/" not in name)
+              for name in files
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"docs_only={str(docs_only).lower()}", file=output)
+          PY
+
   windows:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -73,6 +106,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   macos:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -93,6 +128,8 @@ jobs:
           ctest --preset macos
 
   coverage:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
